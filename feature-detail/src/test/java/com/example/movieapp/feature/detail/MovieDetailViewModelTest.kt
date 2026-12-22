@@ -156,4 +156,46 @@ class MovieDetailViewModelTest {
         coVerify { toggleFavoriteUseCase("profile-123", "m1", false) }
         assertTrue(viewModel.uiState.value.isFavorite)
     }
+
+    @Test
+    fun `continue uses the server from history and reload keeps the user's selection`() = runTest {
+        val movie = Movie(
+            id = "m1", title = "Series 1", type = "series", contentKind = "film",
+            status = "published", accessTier = "free", isKidsSafe = true, averageRating = 8.0,
+            version = "1", createdAt = "", updatedAt = ""
+        )
+        // Nhiều server chung một content source id, chỉ sourceItemId là duy nhất
+        fun source(item: String, playable: String) = SourceItem(
+            id = "content-source", sourceType = "third_party", sourceStatus = "available",
+            sourceItemId = item, playableId = playable
+        )
+        val episode2 = PlayableItem(id = "p2", kind = "episode", seasonNumber = 1, label = "Tập 2", sortOrder = 2)
+        val detail = MovieDetail(
+            movie = movie,
+            playableItems = listOf(
+                PlayableItem(id = "p1", kind = "episode", seasonNumber = 1, label = "Tập 1", sortOrder = 1),
+                episode2
+            ),
+            sources = listOf(source("a1", "p1"), source("a2", "p2"), source("b2", "p2"))
+        )
+        coEvery { getMovieDetailUseCase("m1", "profile-123") } returns Result.Success(detail)
+        coEvery { getWatchHistoryUseCase("profile-123") } returns Result.Success(
+            listOf(HistoryItem("m1", "p2", "b2", positionSeconds = 1, durationSeconds = 2, updatedAt = ""))
+        )
+        viewModel = MovieDetailViewModel(
+            getMovieDetailUseCase, toggleFavoriteUseCase, getFavoritesUseCase, getWatchHistoryUseCase,
+            currentProfileStore
+        )
+        viewModel.loadMovieDetail("m1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("b2", viewModel.uiState.value.continueSourceItem?.sourceItemId)
+        assertEquals("p1", viewModel.uiState.value.selectedPlayableItem?.id)
+
+        viewModel.selectPlayableItem(episode2)
+        viewModel.selectSourceItem(source("b2", "p2"))
+        viewModel.loadMovieDetail("m1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("p2", viewModel.uiState.value.selectedPlayableItem?.id)
+        assertEquals("b2", viewModel.uiState.value.selectedSourceItem?.sourceItemId)
+    }
 }

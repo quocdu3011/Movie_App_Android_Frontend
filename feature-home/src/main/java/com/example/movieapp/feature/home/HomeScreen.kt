@@ -31,11 +31,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +66,8 @@ fun HomeScreen(
     onContinueWatchingClick: (movieId: String, playableId: String, sourceItemId: String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+
+    LaunchedEffect(Unit) { viewModel.onScreenShown() }
 
     Box(
         modifier = Modifier
@@ -116,42 +119,30 @@ private fun PublicHomeContent(
             }
         }
 
-        if (catalogHome.newReleases.isNotEmpty()) {
-            item {
-                MovieRow(
-                    title = "Mới phát hành",
-                    movies = catalogHome.newReleases.map {
-                        MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                    },
-                    onMovieClick = { onMovieClick(it.id) }
-                )
-            }
-        }
-
-        if (catalogHome.topRated.isNotEmpty()) {
-            item {
-                MovieRow(
-                    title = "Đánh giá cao",
-                    movies = catalogHome.topRated.map {
-                        MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                    },
-                    onMovieClick = { onMovieClick(it.id) }
-                )
-            }
-        }
-
-        if (catalogHome.trending.isNotEmpty()) {
-            item {
-                MovieRow(
-                    title = "Xu hướng",
-                    movies = catalogHome.trending.map {
-                        MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                    },
-                    onMovieClick = { onMovieClick(it.id) }
-                )
-            }
-        }
+        item { HomeMovieRow("Mới phát hành", catalogHome.newReleases, onMovieClick) }
+        item { HomeMovieRow("Đánh giá cao", catalogHome.topRated, onMovieClick) }
+        item { HomeMovieRow("Xu hướng", catalogHome.trending, onMovieClick) }
     }
+}
+
+@Composable
+private fun HomeMovieRow(
+    title: String,
+    movies: List<Movie>,
+    onMovieClick: (movieId: String) -> Unit
+) {
+    if (movies.isEmpty()) return
+    val items = remember(movies) {
+        movies.map { MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating) }
+    }
+    MovieRow(title = title, movies = items, onMovieClick = { onMovieClick(it.id) })
+}
+
+private fun sectionTitle(type: String): String = when (type) {
+    "new_releases" -> "Mới phát hành"
+    "top_rated" -> "Đánh giá cao"
+    "trending" -> "Xu hướng"
+    else -> "Gợi ý cho bạn"
 }
 
 @Composable
@@ -160,15 +151,16 @@ private fun PersonalizedHomeContent(
     onMovieClick: (movieId: String) -> Unit,
     onContinueWatchingClick: (movieId: String, playableId: String, sourceItemId: String) -> Unit
 ) {
-    val allMovies = personalizedHome.sections.flatMap {
-        when (it) {
-            is HomeSection.CatalogNewReleases -> it.items
-            is HomeSection.FallbackNewReleases -> it.items
-            is HomeSection.Other -> it.items
-            else -> emptyList()
+    val heroMovie = remember(personalizedHome) {
+        personalizedHome.sections.firstNotNullOfOrNull {
+            when (it) {
+                is HomeSection.CatalogNewReleases -> it.items.firstOrNull()
+                is HomeSection.FallbackNewReleases -> it.items.firstOrNull()
+                is HomeSection.Other -> it.items.firstOrNull()
+                is HomeSection.ContinueWatching -> null
+            }
         }
     }
-    val heroMovie = allMovies.firstOrNull()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -190,39 +182,9 @@ private fun PersonalizedHomeContent(
                         )
                     }
                 }
-                is HomeSection.CatalogNewReleases -> {
-                    if (section.items.isNotEmpty()) {
-                        MovieRow(
-                            title = "Dành riêng cho bạn",
-                            movies = section.items.map {
-                                MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                            },
-                            onMovieClick = { onMovieClick(it.id) }
-                        )
-                    }
-                }
-                is HomeSection.FallbackNewReleases -> {
-                    if (section.items.isNotEmpty()) {
-                        MovieRow(
-                            title = "Có thể bạn thích",
-                            movies = section.items.map {
-                                MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                            },
-                            onMovieClick = { onMovieClick(it.id) }
-                        )
-                    }
-                }
-                is HomeSection.Other -> {
-                    if (section.items.isNotEmpty()) {
-                        MovieRow(
-                            title = section.type,
-                            movies = section.items.map {
-                                MovieItemUiModel(it.id, it.title, it.posterUrl, it.averageRating)
-                            },
-                            onMovieClick = { onMovieClick(it.id) }
-                        )
-                    }
-                }
+                is HomeSection.CatalogNewReleases -> HomeMovieRow("Mới phát hành", section.items, onMovieClick)
+                is HomeSection.FallbackNewReleases -> HomeMovieRow("Có thể bạn thích", section.items, onMovieClick)
+                is HomeSection.Other -> HomeMovieRow(sectionTitle(section.type), section.items, onMovieClick)
             }
         }
     }

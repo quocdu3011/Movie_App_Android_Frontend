@@ -6,17 +6,17 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import kotlin.OptIn
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,15 +60,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,7 +74,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.ui.PlayerView
+import com.example.movieapp.core.player.PlayerManager
 import com.example.movieapp.core.player.PlayerState
 import com.example.movieapp.core.ui.component.ErrorView
 import com.example.movieapp.core.ui.component.LoadingIndicator
@@ -84,6 +87,8 @@ import com.example.movieapp.core.ui.theme.PrimaryCoral
 import com.example.movieapp.core.ui.theme.TextPrimaryDark
 import com.example.movieapp.core.ui.theme.TextSecondaryDark
 import com.example.movieapp.domain.model.PlayableItem
+import com.example.movieapp.domain.model.displayLabel
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,6 +104,7 @@ fun PlayerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val playerState by viewModel.playerManager.playerState.collectAsState()
+    val videoHeights by viewModel.playerManager.videoHeights.collectAsState()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -119,33 +125,30 @@ fun PlayerScreen(
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             if (window != null) {
                 WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+                // Trả độ sáng về mức hệ thống sau khi người dùng vuốt chỉnh trong player.
+                window.attributes = window.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
             }
         }
     }
 
-    // App Lifecycle Background Pause & 90s Timeout Handling
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var pausedTimestamp by remember { mutableLongStateOf(0L) }
+    val exitPlayer = {
+        viewModel.finishSession(StopReason.NormalStop)
+        onBackClick()
+    }
 
+    LaunchedEffect(uiState.isFinished) {
+        if (uiState.isFinished) onBackClick()
+    }
+
+    // Tạm dừng khi rời app; ViewModel tự đóng phiên nếu rời quá lâu.
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    viewModel.playerManager.pause()
-                    if (pausedTimestamp == 0L) {
-                        pausedTimestamp = System.currentTimeMillis()
-                    }
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (pausedTimestamp > 0L) {
-                        val elapsedMs = System.currentTimeMillis() - pausedTimestamp
-                        pausedTimestamp = 0L
-                        if (elapsedMs > 90_000L) {
-                            viewModel.finishSession(StopReason.NormalStop)
-                            onBackClick()
-                        }
-                    }
-                }
+                Lifecycle.Event.ON_PAUSE -> viewModel.onBackground()
+                Lifecycle.Event.ON_RESUME -> viewModel.onForeground()
                 else -> {}
             }
         }
@@ -163,13 +166,11 @@ fun PlayerScreen(
         viewModel.startPlayback(movieId, playableId, sourceItemId, profileId)
     }
 
-    BackHandler {
-        viewModel.finishSession(StopReason.NormalStop)
-        onBackClick()
-    }
+    BackHandler(onBack = exitPlayer)
 
     // UI Overlay state
     var isControlsVisible by remember { mutableStateOf(true) }
+    var isScrubbing by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
@@ -184,22 +185,10 @@ fun PlayerScreen(
     var lastDoubleTapTimestamp by remember { mutableLongStateOf(0L) }
 
     // Auto-hide controls timer
-    LaunchedEffect(isControlsVisible, playerState) {
-        if (isControlsVisible && playerState is PlayerState.Playing) {
+    LaunchedEffect(isControlsVisible, isScrubbing, playerState) {
+        if (isControlsVisible && !isScrubbing && playerState is PlayerState.Playing) {
             delay(4000)
             isControlsVisible = false
-        }
-    }
-
-    // Position & duration tracking for slider
-    var currentPosSec by remember { mutableIntStateOf(0) }
-    var durationSec by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(playerState) {
-        while (true) {
-            currentPosSec = viewModel.playerManager.currentPositionSeconds()
-            durationSec = viewModel.playerManager.durationSeconds() ?: 0
-            delay(500)
         }
     }
 
@@ -224,6 +213,7 @@ fun PlayerScreen(
                 },
                 update = { playerView ->
                     playerView.player = viewModel.playerManager.getPlayer()
+                    playerView.keepScreenOn = playerState is PlayerState.Playing || playerState is PlayerState.Buffering
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -264,7 +254,22 @@ fun PlayerScreen(
                     )
                 }
                 .pointerInput(Unit) {
-                    detectDragGestures(
+                    val activity = context.findActivity()
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    var adjustsBrightness = false
+                    // Cộng dồn dạng số thực: âm lượng chỉ có ~15 nấc nên làm tròn từng sự kiện sẽ mất phần lẻ.
+                    var level = 0f
+
+                    detectVerticalDragGestures(
+                        onDragStart = { start ->
+                            adjustsBrightness = start.x < size.width / 2f && activity != null
+                            level = if (adjustsBrightness) {
+                                activity!!.window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
+                            } else {
+                                audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+                                        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                            }
+                        },
                         onDragEnd = {
                             coroutineScope.launch {
                                 delay(800)
@@ -276,80 +281,41 @@ fun PlayerScreen(
                             brightnessPercent = -1f
                             volumePercent = -1f
                         },
-                        onDrag = { change, dragAmount ->
+                        onVerticalDrag = { change, dragAmount ->
                             change.consume()
-                            val isLeftHalf = change.position.x < size.width / 2f
-                            val activity = context.findActivity()
+                            level = (level - dragAmount / (size.height * 0.7f)).coerceIn(0f, 1f)
 
-                            if (isLeftHalf && activity != null) {
-                                val window = activity.window
-                                val currentBrightness = if (window.attributes.screenBrightness < 0) {
-                                    0.5f
-                                } else {
-                                    window.attributes.screenBrightness
+                            if (adjustsBrightness) {
+                                brightnessPercent = level.coerceAtLeast(0.05f)
+                                activity!!.window.apply {
+                                    attributes = attributes.apply { screenBrightness = brightnessPercent }
                                 }
-                                val delta = -dragAmount.y / (size.height * 0.7f)
-                                val newBrightness = (currentBrightness + delta).coerceIn(0.05f, 1.0f)
-                                val lp = window.attributes
-                                lp.screenBrightness = newBrightness
-                                window.attributes = lp
-                                brightnessPercent = newBrightness
                             } else {
-                                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                val delta = -dragAmount.y / (size.height * 0.7f) * maxVol
-                                val newVol = (currentVol + delta).coerceIn(0f, maxVol.toFloat()).toInt()
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                                volumePercent = newVol.toFloat() / maxVol.toFloat()
+                                val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                audioManager.setStreamVolume(
+                                    AudioManager.STREAM_MUSIC,
+                                    (level * maxVolume).roundToInt(),
+                                    0
+                                )
+                                volumePercent = level
                             }
                         }
                     )
                 }
         )
 
-        // Overlay Indicator: Brightness
         if (brightnessPercent >= 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 48.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = "☀️", fontSize = 20.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "${(brightnessPercent * 100).toInt()}%",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                }
-            }
+            LevelIndicator(
+                text = "Độ sáng ${(brightnessPercent * 100).toInt()}%",
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 48.dp)
+            )
         }
 
-        // Overlay Indicator: Volume
         if (volumePercent >= 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 48.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = "🔊", fontSize = 20.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "${(volumePercent * 100).toInt()}%",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                }
-            }
+            LevelIndicator(
+                text = "Âm lượng ${(volumePercent * 100).toInt()}%",
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 48.dp)
+            )
         }
 
         // Overlay Indicator: Double-Tap Seek Accumulation
@@ -390,10 +356,7 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = {
-                            viewModel.finishSession(StopReason.NormalStop)
-                            onBackClick()
-                        }
+                        onClick = exitPlayer
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -459,31 +422,13 @@ fun PlayerScreen(
                             .size(68.dp)
                             .background(PrimaryCoral, CircleShape)
                     ) {
-                        if (playerState is PlayerState.Playing) {
-                            // Custom Pause Icon (Two parallel bars)
-                            Canvas(modifier = Modifier.size(24.dp)) {
-                                val barWidth = size.width * 0.28f
-                                drawRoundRect(
-                                    color = Color.White,
-                                    topLeft = Offset(0f, 0f),
-                                    size = Size(barWidth, size.height),
-                                    cornerRadius = CornerRadius(4f)
-                                )
-                                drawRoundRect(
-                                    color = Color.White,
-                                    topLeft = Offset(size.width - barWidth, 0f),
-                                    size = Size(barWidth, size.height),
-                                    cornerRadius = CornerRadius(4f)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Phát",
-                                tint = Color.White,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
+                        val isPlaying = playerState is PlayerState.Playing
+                        Icon(
+                            painter = painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                            contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                            tint = Color.White,
+                            modifier = Modifier.size(40.dp)
+                        )
                     }
 
                     // Tua tới 10s
@@ -509,41 +454,10 @@ fun PlayerScreen(
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    // Slider & Time Display
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = formatTime(currentPosSec),
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        Slider(
-                            value = if (durationSec > 0) currentPosSec.toFloat() / durationSec.toFloat() else 0f,
-                            onValueChange = { percent ->
-                                val targetMs = (percent * durationSec * 1000L).toLong()
-                                viewModel.playerManager.seekTo(targetMs)
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = PrimaryCoral,
-                                activeTrackColor = PrimaryCoral,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp)
-                        )
-
-                        Text(
-                            text = formatTime(durationSec),
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    SeekBar(
+                        playerManager = viewModel.playerManager,
+                        onScrubbingChange = { isScrubbing = it }
+                    )
 
                     // Controls Row Below Progress Bar
                     Row(
@@ -556,79 +470,62 @@ fun PlayerScreen(
                         // Left side controls: Tập trước | Tốc độ | Độ phân giải
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Tập trước
-                            IconButton(
-                                onClick = {
-                                    val prev = uiState.previousPlayableItem
-                                    if (prev != null) {
-                                        viewModel.startPlayback(movieId, prev.id, sourceItemId, profileId)
-                                    }
-                                },
-                                enabled = uiState.previousPlayableItem != null
-                            ) {
-                                Text(
-                                    text = "⏮",
-                                    fontSize = 18.sp,
-                                    color = if (uiState.previousPlayableItem != null) Color.White else Color.White.copy(alpha = 0.3f)
-                                )
-                            }
+                            EpisodeButton(
+                                iconRes = R.drawable.ic_skip_previous,
+                                description = "Tập trước",
+                                item = uiState.previousPlayableItem,
+                                onClick = viewModel::playEpisode
+                            )
 
                             // Tốc độ phim
                             TextButton(
                                 onClick = { showSpeedSheet = true }
                             ) {
                                 Text(
-                                    text = "⚡ ${uiState.currentSpeed}x",
+                                    text = "Tốc độ ${uiState.currentSpeed}x",
                                     color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
 
-                            // Độ phân giải
-                            TextButton(
-                                onClick = { showQualitySheet = true }
-                            ) {
-                                Text(
-                                    text = "HD ${uiState.currentQuality}",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            // Độ phân giải: chỉ hiện khi luồng có nhiều mức để chọn
+                            if (videoHeights.size > 1) {
+                                TextButton(
+                                    onClick = { showQualitySheet = true }
+                                ) {
+                                    Text(
+                                        text = qualityLabel(uiState.currentQuality),
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
                         // Right side controls: Danh sách tập | Tập tiếp theo
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Danh sách tập
-                            if (uiState.playableItems.isNotEmpty()) {
+                            if (uiState.playableItems.size > 1) {
                                 IconButton(
                                     onClick = { showEpisodesSheet = true }
                                 ) {
-                                    Text(
-                                        text = "☰",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.List,
+                                        contentDescription = "Danh sách tập",
+                                        tint = Color.White
                                     )
                                 }
                             }
 
                             // Tập tiếp theo
-                            IconButton(
-                                onClick = {
-                                    val next = uiState.nextPlayableItem
-                                    if (next != null) {
-                                        viewModel.startPlayback(movieId, next.id, sourceItemId, profileId)
-                                    }
-                                },
-                                enabled = uiState.nextPlayableItem != null
-                            ) {
-                                Text(
-                                    text = "⏭",
-                                    fontSize = 18.sp,
-                                    color = if (uiState.nextPlayableItem != null) Color.White else Color.White.copy(alpha = 0.3f)
-                                )
-                            }
+                            EpisodeButton(
+                                iconRes = R.drawable.ic_skip_next,
+                                description = "Tập tiếp theo",
+                                item = uiState.nextPlayableItem,
+                                onClick = viewModel::playEpisode
+                            )
                         }
                     }
                 }
@@ -646,7 +543,7 @@ fun PlayerScreen(
         }
 
         // Loading indicator
-        if (uiState.isLoading) {
+        if (uiState.isLoading || playerState is PlayerState.Buffering) {
             LoadingIndicator()
         }
 
@@ -654,31 +551,30 @@ fun PlayerScreen(
         if (uiState.errorMessage != null && !uiState.showResumeDialog) {
             ErrorView(
                 message = uiState.errorMessage ?: "Không thể kết nối",
-                onRetry = {
-                    if (uiState.canRetryManually) {
-                        viewModel.startPlayback(movieId, playableId, sourceItemId, profileId)
-                    } else {
-                        onBackClick()
-                    }
-                }
+                onRetry = viewModel::retry
             )
         }
 
         // Bottom Sheet: Playback Speed Selection
         if (showSpeedSheet) {
-            SpeedSelectionSheet(
-                currentSpeed = uiState.currentSpeed,
-                onSpeedSelected = { speed -> viewModel.setSpeed(speed) },
+            OptionSheet(
+                title = "Tốc độ phát",
+                options = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
+                selected = uiState.currentSpeed,
+                label = { "${it}x" },
+                onSelected = viewModel::setSpeed,
                 onDismiss = { showSpeedSheet = false }
             )
         }
 
         // Bottom Sheet: Quality Selection
         if (showQualitySheet) {
-            QualitySelectionSheet(
-                availableQualities = uiState.availableQualities,
-                currentQuality = uiState.currentQuality,
-                onQualitySelected = { quality -> viewModel.setQuality(quality) },
+            OptionSheet(
+                title = "Độ phân giải",
+                options = listOf(null) + videoHeights,
+                selected = uiState.currentQuality,
+                label = ::qualityLabel,
+                onSelected = viewModel::setQuality,
                 onDismiss = { showQualitySheet = false }
             )
         }
@@ -690,7 +586,7 @@ fun PlayerScreen(
                 currentPlayableId = uiState.currentPlayableId,
                 onEpisodeSelected = { item ->
                     showEpisodesSheet = false
-                    viewModel.startPlayback(movieId, item.id, sourceItemId, profileId)
+                    viewModel.playEpisode(item)
                 },
                 onDismiss = { showEpisodesSheet = false }
             )
@@ -698,99 +594,146 @@ fun PlayerScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun qualityLabel(height: Int?): String = if (height == null) "Tự động" else "${height}p"
+
 @Composable
-private fun SpeedSelectionSheet(
-    currentSpeed: Float,
-    onSpeedSelected: (Float) -> Unit,
-    onDismiss: () -> Unit
+private fun LevelIndicator(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    )
+}
+
+@Composable
+private fun EpisodeButton(
+    @DrawableRes iconRes: Int,
+    description: String,
+    item: PlayableItem?,
+    onClick: (PlayableItem) -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = DarkSurface,
-        sheetState = rememberModalBottomSheetState()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                text = "Tốc độ phát",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimaryDark,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-            speeds.forEach { speed ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onSpeedSelected(speed)
-                            onDismiss()
-                        }
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${speed}x",
-                        color = if (currentSpeed == speed) PrimaryCoral else TextPrimaryDark,
-                        fontWeight = if (currentSpeed == speed) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 16.sp
-                    )
-                }
-            }
+    IconButton(onClick = { item?.let(onClick) }, enabled = item != null) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = description,
+            tint = Color.White.copy(alpha = if (item != null) 1f else 0.3f)
+        )
+    }
+}
+
+/** Giữ vị trí phát trong composable riêng để nhịp cập nhật 500ms không vẽ lại cả màn hình. */
+@Composable
+private fun SeekBar(
+    playerManager: PlayerManager,
+    onScrubbingChange: (Boolean) -> Unit
+) {
+    var positionSec by remember { mutableIntStateOf(0) }
+    var durationSec by remember { mutableIntStateOf(0) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(playerManager) {
+        while (true) {
+            positionSec = playerManager.currentPositionSeconds()
+            durationSec = playerManager.durationSeconds() ?: 0
+            delay(500)
         }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = formatTime(scrubFraction?.let { (it * durationSec).toInt() } ?: positionSec),
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        Slider(
+            value = scrubFraction
+                ?: if (durationSec > 0) (positionSec.toFloat() / durationSec).coerceIn(0f, 1f) else 0f,
+            enabled = durationSec > 0,
+            onValueChange = {
+                scrubFraction = it
+                onScrubbingChange(true)
+            },
+            // Chỉ seek khi thả tay: seek theo từng pixel khiến HLS tải lại liên tục.
+            onValueChangeFinished = {
+                scrubFraction?.let {
+                    positionSec = (it * durationSec).toInt()
+                    playerManager.seekTo(positionSec * 1000L)
+                }
+                scrubFraction = null
+                onScrubbingChange(false)
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = PrimaryCoral,
+                activeTrackColor = PrimaryCoral,
+                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = "Vị trí phát" }
+        )
+
+        Text(
+            text = formatTime(durationSec),
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QualitySelectionSheet(
-    availableQualities: List<String>,
-    currentQuality: String,
-    onQualitySelected: (String) -> Unit,
+private fun <T> OptionSheet(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelected: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = DarkSurface,
-        sheetState = rememberModalBottomSheetState()
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(horizontal = 16.dp)
         ) {
-            Text(
-                text = "Độ phân giải",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimaryDark,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-            availableQualities.forEach { quality ->
-                Row(
+            item {
+                Text(
+                    text = title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimaryDark,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+            items(options) { option ->
+                Text(
+                    text = label(option),
+                    color = if (option == selected) PrimaryCoral else TextPrimaryDark,
+                    fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 16.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            onQualitySelected(quality)
+                        .selectable(selected = option == selected) {
+                            onSelected(option)
                             onDismiss()
                         }
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = quality,
-                        color = if (currentQuality == quality) PrimaryCoral else TextPrimaryDark,
-                        fontWeight = if (currentQuality == quality) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 16.sp
-                    )
-                }
+                        .padding(vertical = 12.dp)
+                )
             }
         }
     }
@@ -807,7 +750,7 @@ private fun EpisodesSelectionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = DarkSurface,
-        sheetState = rememberModalBottomSheetState()
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
@@ -822,6 +765,9 @@ private fun EpisodesSelectionSheet(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
             LazyColumn(
+                state = rememberLazyListState(
+                    initialFirstVisibleItemIndex = playableItems.indexOfFirst { it.id == currentPlayableId }.coerceAtLeast(0)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp)
@@ -841,7 +787,7 @@ private fun EpisodesSelectionSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = item.label,
+                            text = item.displayLabel,
                             color = if (isCurrent) PrimaryCoral else TextPrimaryDark,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 15.sp

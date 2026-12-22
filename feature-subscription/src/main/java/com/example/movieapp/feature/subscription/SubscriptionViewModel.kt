@@ -29,6 +29,9 @@ class SubscriptionViewModel @Inject constructor(
 
     private var pollingJob: Job? = null
 
+    // Giữ key khi kết quả chưa rõ (mất mạng): gửi lại cùng gói sẽ không tạo đơn thanh toán thứ hai.
+    private var pendingKey: Pair<String, String>? = null
+
     init {
         loadPlans()
     }
@@ -79,8 +82,13 @@ class SubscriptionViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.value = SubscriptionUiState.Loading
-            val idempotencyKey = IdempotencyKeyGenerator.generate()
-            when (val result = subscribeUseCase(planId, paymentMethod, idempotencyKey)) {
+            val payload = "$planId|$paymentMethod"
+            val idempotencyKey = pendingKey?.takeIf { it.first == payload }?.second
+                ?: IdempotencyKeyGenerator.generate()
+            pendingKey = payload to idempotencyKey
+            val result = subscribeUseCase(planId, paymentMethod, idempotencyKey)
+            if (result is Result.Success || (result is Result.Error && !result.isTransient)) pendingKey = null
+            when (result) {
                 is Result.Success -> {
                     val order = result.data
                     _uiState.value = SubscriptionUiState.AwaitingPayment(order, attemptCount = 0)

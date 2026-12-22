@@ -1,6 +1,5 @@
 package com.example.movieapp.feature.player
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.movieapp.core.common.IdempotencyKeyGenerator
@@ -8,9 +7,14 @@ import com.example.movieapp.core.common.Result
 import com.example.movieapp.core.player.PlayerManager
 import com.example.movieapp.core.player.PlayerState
 import com.example.movieapp.domain.model.MediaAuth
+import com.example.movieapp.domain.model.MovieDetail
+import com.example.movieapp.domain.model.PlayableItem
 import com.example.movieapp.domain.model.PlaybackSession
+import com.example.movieapp.domain.model.displayLabel
+import com.example.movieapp.domain.model.sourcesFor
 import com.example.movieapp.domain.store.CurrentProfileStore
 import com.example.movieapp.domain.usecase.CreatePlaybackSessionUseCase
+import com.example.movieapp.domain.usecase.GetMovieDetailUseCase
 import com.example.movieapp.domain.usecase.GetProfilesUseCase
 import com.example.movieapp.domain.usecase.RenewMediaAuthUseCase
 import com.example.movieapp.domain.usecase.SendHeartbeatUseCase
@@ -27,15 +31,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 
-import com.example.movieapp.domain.usecase.GetMovieDetailUseCase
+private data class PlaybackRequest(
+    val movieId: String,
+    val playableId: String,
+    val sourceItemId: String,
+    val profileId: String
+)
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
-    private val savedStateHandle: SavedStateHandle,
     val playerManager: PlayerManager,
     private val createSessionUseCase: CreatePlaybackSessionUseCase,
     private val heartbeatUseCase: SendHeartbeatUseCase,
@@ -73,12 +82,34 @@ class PlayerViewModel @Inject constructor(
     private var progressJob: Job? = null
     private var playerStateJob: Job? = null
     private var mediaAuthRenewJob: Job? = null
+    private var startJob: Job? = null
+    private var completionJob: Job? = null
+    private var backgroundJob: Job? = null
+
+    private var request: PlaybackRequest? = null
+    private var movieDetail: MovieDetail? = null
 
     private var lastPlayingTimestamp: Long = 0L
 
     fun startPlayback(movieId: String, playableId: String, sourceItemId: String, profileId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, canRetryManually = false) }
+        if (session != null) finishSession(StopReason.NormalStop)
+        startJob?.cancel()
+        resetSession()
+        request = PlaybackRequest(movieId, playableId, sourceItemId, profileId)
+
+        startJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    session = null,
+                    showResumeDialog = false,
+                    errorMessage = null,
+                    isFinished = false
+                )
+            }
+
+            // Phiên cũ phải được giải phóng trước, nếu không server báo CONCURRENT_STREAM_LIMIT.
+            withTimeoutOrNull(5_000) { completionJob?.join() }
 
             var resolvedProfileId = profileId
             if (resolvedProfileId.isBlank() || resolvedProfileId == "active" || !isValidUuid(resolvedProfileId)) {
@@ -124,6 +155,50 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun resetSession() {
+        session = null
+        seq = 0L
+        playedMillis = 0L
+        lastPlayingTimestamp = 0L
+        qualifiedSent = false
+        startedSent = false
+        terminalSent = false
+    }
+
+    fun retry() {
+        val r = request ?: return
+        startPlayback(r.movieId, r.playableId, r.sourceItemId, r.profileId)
+    }
+
+    /** Mỗi tập có sourceItemId riêng, nên phải chọn lại nguồn; ưu tiên giữ nguyên server đang xem. */
+    fun playEpisode(item: PlayableItem) {
+        val current = request ?: return
+        val detail = movieDetail ?: return
+        val currentServer = detail.sources.firstOrNull { it.sourceItemId == current.sourceItemId }?.serverKey
+        val sources = detail.sourcesFor(item.id)
+        val sourceItemId = (sources.firstOrNull { it.serverKey == currentServer } ?: sources.firstOrNull())?.sourceItemId
+        if (sourceItemId == null) {
+            finishSession(StopReason.NormalStop)
+            _uiState.update { it.copy(isLoading = false, errorMessage = "Tập này chưa có nguồn phát khả dụng.") }
+            return
+        }
+        startPlayback(current.movieId, item.id, sourceItemId, current.profileId)
+    }
+
+    fun onBackground() {
+        playerManager.pause()
+        if (backgroundJob?.isActive == true) return
+        backgroundJob = viewModelScope.launch {
+            delay(BACKGROUND_TIMEOUT_MS)
+            finishSession(StopReason.NormalStop)
+            _uiState.update { it.copy(isFinished = true) }
+        }
+    }
+
+    fun onForeground() {
+        backgroundJob?.cancel()
+    }
+
     private fun isValidUuid(string: String): Boolean {
         return try {
             UUID.fromString(string)
@@ -142,6 +217,9 @@ class PlayerViewModel @Inject constructor(
 
     private fun preparePlayer(session: PlaybackSession, seekTo: Int) {
         playerManager.prepare(session.playbackUrl, startPositionMs = seekTo * 1000L)
+        // ExoPlayer được tạo mới cho mỗi phiên nên phải áp lại lựa chọn của người dùng.
+        playerManager.setPlaybackSpeed(_uiState.value.currentSpeed)
+        playerManager.setVideoHeight(_uiState.value.currentQuality)
         playerManager.play()
 
         observePlayerState()
@@ -174,6 +252,8 @@ class PlayerViewModel @Inject constructor(
                     is PlayerState.Ended -> {
                         updatePlayedMillis()
                         finishSession(StopReason.PlaybackEnded)
+                        val next = _uiState.value.nextPlayableItem
+                        if (next != null) playEpisode(next) else _uiState.update { it.copy(isFinished = true) }
                     }
                     is PlayerState.Error -> {
                         updatePlayedMillis()
@@ -198,14 +278,11 @@ class PlayerViewModel @Inject constructor(
             while (!terminalSent) {
                 delay(30_000)
                 val s = session ?: break
-                when (val result = heartbeatUseCase(s.sessionId)) {
-                    is Result.Success -> {
-                        // lease updated
-                    }
-                    is Result.Error -> {
-                        finishSession(StopReason.LeaseRejected)
-                        break
-                    }
+                val result = heartbeatUseCase(s.sessionId)
+                // Mất mạng thoáng qua thì thử lại ở nhịp sau; chỉ dừng khi server thực sự từ chối.
+                if (result is Result.Error && !result.isTransient) {
+                    finishSession(StopReason.LeaseRejected)
+                    break
                 }
             }
         }
@@ -251,8 +328,10 @@ class PlayerViewModel @Inject constructor(
                         currentMediaAuth = result.data
                     }
                     is Result.Error -> {
-                        finishSession(StopReason.LeaseRejected)
-                        break
+                        if (!result.isTransient) {
+                            finishSession(StopReason.LeaseRejected)
+                            break
+                        }
                     }
                 }
             }
@@ -263,6 +342,7 @@ class PlayerViewModel @Inject constructor(
         if (terminalSent) return
         terminalSent = true
 
+        startJob?.cancel()
         heartbeatJob?.cancel()
         progressJob?.cancel()
         mediaAuthRenewJob?.cancel()
@@ -279,7 +359,7 @@ class PlayerViewModel @Inject constructor(
         playerManager.release()
 
         // This scope survives ViewModel.onCleared(), which otherwise cancels the terminal request.
-        playbackCompletionScope.launch {
+        completionJob = playbackCompletionScope.launch {
             if (s != null) {
                 // Final progress is best effort; a progress failure must not prevent lease release.
                 runCatching { progressUseCase(s.sessionId, seq = finalSeq, positionSeconds = pos, durationSeconds = dur) }
@@ -294,6 +374,13 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
+
+        val failureMessage = when (reason) {
+            is StopReason.LeaseRejected -> "Phiên phát đã hết hạn. Vui lòng thử lại."
+            is StopReason.PlayerError -> "Không thể phát video này. Vui lòng thử lại hoặc chọn nguồn khác."
+            else -> return
+        }
+        _uiState.update { it.copy(isLoading = false, errorMessage = failureMessage) }
     }
 
     private fun sendEvent(type: String, playedSeconds: Int? = null, reasonCode: String? = null) {
@@ -313,45 +400,40 @@ class PlayerViewModel @Inject constructor(
         val message = when (error.code) {
             "CONCURRENT_STREAM_LIMIT" -> "Bạn đang phát tối đa số thiết bị cho phép. Vui lòng dừng một thiết bị khác trước."
             "PLAYBACK_MODE_UNSUPPORTED" -> "Nguồn này hiện chưa hỗ trợ phát trong app."
-            "IDEMPOTENCY_KEY_REUSED" -> {
-                savedStateHandle.remove<String>("sessionIdempotencyKey")
-                "Có lỗi khi khởi tạo phiên phát, vui lòng thử lại."
-            }
+            "IDEMPOTENCY_KEY_REUSED" -> "Có lỗi khi khởi tạo phiên phát, vui lòng thử lại."
             else -> error.message
         }
-        _uiState.update {
-            it.copy(
-                isLoading = false,
-                errorMessage = message,
-                canRetryManually = error.code == "IDEMPOTENCY_KEY_REUSED"
-            )
-        }
+        _uiState.update { it.copy(isLoading = false, errorMessage = message) }
     }
 
     private fun fetchMovieMetadata(movieId: String, playableId: String, profileId: String) {
+        movieDetail?.takeIf { it.movie.id == movieId }?.let {
+            showEpisode(it, playableId)
+            return
+        }
         viewModelScope.launch {
-            when (val result = getMovieDetailUseCase(movieId, profileId)) {
-                is Result.Success -> {
-                    val detail = result.data
-                    val sortedItems = detail.playableItems.sortedBy { it.sortOrder }
-                    val idx = sortedItems.indexOfFirst { it.id == playableId }
-                    val currentItem = if (idx >= 0) sortedItems[idx] else null
-                    val prev = if (idx > 0) sortedItems[idx - 1] else null
-                    val next = if (idx >= 0 && idx < sortedItems.size - 1) sortedItems[idx + 1] else null
-
-                    _uiState.update {
-                        it.copy(
-                            movieTitle = detail.movie.title,
-                            episodeTitle = currentItem?.label ?: "",
-                            playableItems = sortedItems,
-                            currentPlayableId = playableId,
-                            previousPlayableItem = prev,
-                            nextPlayableItem = next
-                        )
-                    }
-                }
-                else -> {}
+            val result = getMovieDetailUseCase(movieId, profileId)
+            if (result is Result.Success) {
+                movieDetail = result.data
+                showEpisode(result.data, playableId)
             }
+        }
+    }
+
+    private fun showEpisode(detail: MovieDetail, playableId: String) {
+        // sortOrder có thể đếm lại từ đầu ở mỗi mùa
+        val items = detail.playableItems.sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.sortOrder }))
+        val idx = items.indexOfFirst { it.id == playableId }
+
+        _uiState.update {
+            it.copy(
+                movieTitle = detail.movie.title,
+                episodeTitle = items.getOrNull(idx)?.displayLabel ?: "",
+                playableItems = items,
+                currentPlayableId = playableId,
+                previousPlayableItem = items.getOrNull(idx - 1),
+                nextPlayableItem = if (idx >= 0) items.getOrNull(idx + 1) else null
+            )
         }
     }
 
@@ -360,7 +442,9 @@ class PlayerViewModel @Inject constructor(
         _uiState.update { it.copy(currentSpeed = speed) }
     }
 
-    fun setQuality(quality: String) {
+    /** null = tự động. */
+    fun setQuality(quality: Int?) {
+        playerManager.setVideoHeight(quality)
         _uiState.update { it.copy(currentQuality = quality) }
     }
 
@@ -371,5 +455,9 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         finishSession(StopReason.NormalStop)
         super.onCleared()
+    }
+
+    private companion object {
+        const val BACKGROUND_TIMEOUT_MS = 90_000L
     }
 }

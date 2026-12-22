@@ -7,11 +7,12 @@ import com.example.movieapp.domain.model.HistoryItem
 import com.example.movieapp.domain.store.CurrentProfileStore
 import com.example.movieapp.domain.usecase.GetWatchHistoryUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 sealed interface WatchHistoryUiState {
     data object Loading : WatchHistoryUiState
@@ -29,6 +30,9 @@ class WatchHistoryViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<WatchHistoryUiState>(WatchHistoryUiState.Loading)
     val uiState: StateFlow<WatchHistoryUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+    private var loadedProfileId: String? = null
+
     init {
         loadHistory()
     }
@@ -40,13 +44,19 @@ class WatchHistoryViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
-            _uiState.value = WatchHistoryUiState.Loading
+        // Màn hình gọi lại mỗi lần hiển thị; giữ danh sách cũ trong lúc làm mới, trừ khi đã đổi hồ sơ.
+        if (loadJob?.isActive == true && loadedProfileId == profileId) return
+        loadJob?.cancel()
+        val silent = _uiState.value is WatchHistoryUiState.Success && loadedProfileId == profileId
+        loadedProfileId = profileId
+
+        loadJob = viewModelScope.launch {
+            if (!silent) _uiState.value = WatchHistoryUiState.Loading
             when (val result = getWatchHistoryUseCase(profileId)) {
                 is Result.Success -> {
                     _uiState.value = WatchHistoryUiState.Success(result.data)
                 }
-                is Result.Error -> {
+                is Result.Error -> if (!silent) {
                     _uiState.value = WatchHistoryUiState.Error(
                         message = result.message,
                         code = result.code,

@@ -1,5 +1,7 @@
 package com.example.movieapp.core.network
 
+import java.io.IOException
+import org.junit.Assert.assertThrows
 import com.example.movieapp.core.network.api.RefreshTokenApi
 import com.example.movieapp.core.network.interceptor.TokenAuthenticator
 import com.example.movieapp.core.network.model.ApiResponseDto
@@ -153,5 +155,26 @@ class TokenAuthenticatorTest {
 
         assertNull(result)
         verify(exactly = 1) { tokenStorage.clear() }
+    }
+
+    @Test
+    fun `offline or server error during refresh keeps tokens`() {
+        every { tokenStorage.getAccessToken() } returns "old_token"
+        every { tokenStorage.getRefreshToken() } returns "old_refresh"
+        val response = Response.Builder()
+            .request(Request.Builder().url("http://localhost/api").header("Authorization", "Bearer old_token").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(401)
+            .message("Unauthorized")
+            .build()
+
+        coEvery { refreshTokenApi.refresh(any()) } throws IOException("offline")
+        assertThrows(IOException::class.java) { authenticator.authenticate(null, response) }
+
+        coEvery { refreshTokenApi.refresh(any()) } returns
+                RetrofitResponse.error(503, okhttp3.ResponseBody.create(null, ""))
+        assertThrows(IOException::class.java) { authenticator.authenticate(null, response) }
+
+        verify(exactly = 0) { tokenStorage.clear() }
     }
 }

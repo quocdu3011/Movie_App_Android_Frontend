@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -69,17 +70,6 @@ fun SearchScreen(
     val query by viewModel.query.collectAsState()
     val filter by viewModel.filter.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
-    val gridState = rememberLazyGridState()
-
-    LaunchedEffect(gridState) {
-        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-            .collect { lastIndex ->
-                val totalItems = gridState.layoutInfo.totalItemsCount
-                if (lastIndex != null && totalItems > 0 && lastIndex >= totalItems - 6) {
-                    viewModel.loadMore()
-                }
-            }
-    }
 
     Scaffold(
         containerColor = DarkBackground,
@@ -162,8 +152,18 @@ fun SearchScreen(
                             )
                         }
                     } else {
+                        val gridState = rememberLazyGridState()
+                        LaunchedEffect(gridState) {
+                            snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+                                .collect { lastIndex ->
+                                    val totalItems = gridState.layoutInfo.totalItemsCount
+                                    if (lastIndex != null && lastIndex >= totalItems - 6) {
+                                        viewModel.loadMore()
+                                    }
+                                }
+                        }
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
+                            columns = GridCells.Adaptive(100.dp),
                             state = gridState,
                             contentPadding = PaddingValues(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -180,7 +180,7 @@ fun SearchScreen(
                             }
 
                             if (state.isLoadingMore) {
-                                item {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -199,10 +199,7 @@ fun SearchScreen(
                     ErrorView(
                         message = state.message,
                         requestId = state.requestId,
-                        onRetry = {
-                            if (query.isNotBlank()) viewModel.onQueryChanged(query)
-                            else viewModel.onFilterChanged(filter)
-                        }
+                        onRetry = viewModel::retry
                     )
                 }
             }

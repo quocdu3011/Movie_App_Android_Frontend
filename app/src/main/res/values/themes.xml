@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme for Compose App -->
     <style name="Theme.MovieApp" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">@color/purple_700</item>
+        <item name="android:windowBackground">@color/app_background</item>
     </style>
 </resources>

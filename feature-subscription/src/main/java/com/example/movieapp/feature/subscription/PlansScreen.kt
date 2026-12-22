@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.movieapp.core.common.formatIsoToVietnameseDate
 import com.example.movieapp.core.ui.component.ErrorView
 import com.example.movieapp.core.ui.component.LoadingIndicator
 import com.example.movieapp.core.ui.component.PrimaryButton
@@ -48,6 +49,7 @@ import com.example.movieapp.core.ui.theme.SecondaryGold
 import com.example.movieapp.core.ui.theme.TextPrimaryDark
 import com.example.movieapp.core.ui.theme.TextSecondaryDark
 import com.example.movieapp.domain.model.Plan
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,7 +118,7 @@ fun PlansScreen(
                                                 color = TextPrimaryDark
                                             )
                                             Text(
-                                                "Hạn sử dụng: ${sub.endAt}",
+                                                "Hạn sử dụng: ${sub.endAt.formatIsoToVietnameseDate()}",
                                                 fontSize = 13.sp,
                                                 color = TextSecondaryDark
                                             )
@@ -325,7 +327,7 @@ private fun PlanCard(
                 }
             }
             Text(
-                text = "${plan.price} ${plan.currency}",
+                text = "${String.format(Locale("vi", "VN"), "%,d", plan.price)} ${plan.currency}",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = PrimaryCoral

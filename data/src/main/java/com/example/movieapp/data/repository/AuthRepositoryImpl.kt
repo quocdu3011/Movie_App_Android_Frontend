@@ -57,12 +57,16 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun logout(refreshToken: String): Result<Unit> {
-        val result = safeVoidApiCall(
-            json = json,
-            apiCall = { authApi.logout(LogoutRequestDto(refreshToken)) }
-        )
-        tokenStorage.clear()
-        return result
+        // Người gọi không giữ refresh token; thiếu nó server sẽ không thu hồi phiên.
+        val token = refreshToken.ifBlank { tokenStorage.getRefreshToken().orEmpty() }
+        return try {
+            safeVoidApiCall(
+                json = json,
+                apiCall = { authApi.logout(LogoutRequestDto(token)) }
+            )
+        } finally {
+            tokenStorage.clear()
+        }
     }
 
     override suspend fun getSession(): Result<AuthSession> {

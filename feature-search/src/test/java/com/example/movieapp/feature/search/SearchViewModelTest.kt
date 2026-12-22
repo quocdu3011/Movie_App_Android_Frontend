@@ -1,5 +1,6 @@
 package com.example.movieapp.feature.search
 
+import kotlinx.coroutines.delay
 import com.example.movieapp.core.common.Result
 import com.example.movieapp.domain.model.Movie
 import com.example.movieapp.domain.store.CurrentProfileStore
@@ -118,5 +119,56 @@ class SearchViewModelTest {
         testDispatcher.scheduler.runCurrent()
 
         coVerify { searchHistoryStorage.clearHistory() }
+    }
+
+    private fun movies(range: IntRange) = range.map {
+        Movie(
+            id = "m$it", title = "", type = "movie", contentKind = "film", status = "published", accessTier = "free",
+            isKidsSafe = true, averageRating = 0.0, version = "1", createdAt = "", updatedAt = ""
+        )
+    }
+
+    @Test
+    fun `loadMore drops duplicate ids and is cancelled by a new search`() = runTest {
+        coEvery { searchMoviesUseCase("a", 1, 24, "p1") } returns Result.Success(movies(1..24))
+        coEvery { searchMoviesUseCase("a", 2, 24, "p1") } returns Result.Success(movies(24..47))
+        coEvery { searchMoviesUseCase("a", 3, 24, "p1") } coAnswers {
+            delay(5_000)
+            Result.Success(movies(100..123))
+        }
+        coEvery { searchMoviesUseCase("b", 1, 24, "p1") } returns Result.Success(movies(200..201))
+        viewModel = SearchViewModel(
+            searchMoviesUseCase, browseMoviesUseCase, currentProfileStore, searchHistoryStorage
+        )
+
+        viewModel.onQueryChanged("a")
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.loadMore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(47, (viewModel.uiState.value as SearchUiState.Success).movies.size)
+
+        viewModel.loadMore()
+        testDispatcher.scheduler.runCurrent()
+        viewModel.onQueryChanged("b")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("m200", "m201"), (viewModel.uiState.value as SearchUiState.Success).movies.map { it.id })
+    }
+
+    @Test
+    fun `retry repeats a failed search`() = runTest {
+        coEvery { searchMoviesUseCase("a", 1, 24, "p1") } returnsMany listOf(
+            Result.Error(code = "CLIENT_ERROR", message = ""),
+            Result.Success(movies(1..1))
+        )
+        viewModel = SearchViewModel(
+            searchMoviesUseCase, browseMoviesUseCase, currentProfileStore, searchHistoryStorage
+        )
+        viewModel.onQueryChanged("a")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value is SearchUiState.Error)
+
+        viewModel.retry()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value is SearchUiState.Success)
     }
 }

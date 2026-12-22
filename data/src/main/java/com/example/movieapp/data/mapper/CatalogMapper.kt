@@ -117,7 +117,7 @@ fun PersonalizedHomeDto.toDomain(json: Json): PersonalizedHome {
                 val items = sectionDto.items.mapNotNull { element ->
                     try { json.decodeFromJsonElement<HistoryItemDto>(element).toDomain() } catch (_: Exception) { null }
                 }
-                HomeSection.ContinueWatching(items)
+                HomeSection.ContinueWatching(items.filterNot { it.tombstone })
             }
             "catalog_new_releases" -> {
                 val items = sectionDto.items.mapNotNull { element ->

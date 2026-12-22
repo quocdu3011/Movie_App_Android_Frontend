@@ -10,6 +10,7 @@ import okhttp3.Authenticator
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,22 +63,20 @@ class TokenAuthenticator @Inject constructor(
                     return@withLock null
                 }
 
-                try {
-                    val refreshResponse = refreshTokenApi.refresh(RefreshTokenRequestDto(refreshToken))
-                    if (refreshResponse.isSuccessful) {
-                        val apiResponse = refreshResponse.body()
-                        val tokenPair = apiResponse?.data
-                        if (apiResponse?.success == true && tokenPair != null) {
-                            // Backend rotates refresh token on every refresh call: overwrite BOTH tokens
-                            tokenStorage.saveTokens(tokenPair.accessToken, tokenPair.refreshToken)
+                // IOException propagates: being offline must not log the user out.
+                val refreshResponse = refreshTokenApi.refresh(RefreshTokenRequestDto(refreshToken))
+                if (refreshResponse.code() == 429 || refreshResponse.code() >= 500) {
+                    throw IOException("Token refresh unavailable: HTTP ${refreshResponse.code()}")
+                }
+                val apiResponse = refreshResponse.body()
+                val tokenPair = apiResponse?.data
+                if (apiResponse?.success == true && tokenPair != null) {
+                    // Backend rotates refresh token on every refresh call: overwrite BOTH tokens
+                    tokenStorage.saveTokens(tokenPair.accessToken, tokenPair.refreshToken)
 
-                            return@withLock response.request.newBuilder()
-                                .header("Authorization", "Bearer ${tokenPair.accessToken}")
-                                .build()
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Network error during token refresh
+                    return@withLock response.request.newBuilder()
+                        .header("Authorization", "Bearer ${tokenPair.accessToken}")
+                        .build()
                 }
 
                 // Refresh failed (e.g. 401 refresh token expired / invalid): clear session and abort

@@ -43,16 +43,24 @@ class HomeViewModel @Inject constructor(
         loadHomeData(currentProfileStore.currentProfileId.value)
     }
 
-    private fun loadHomeData(profileId: String?) {
+    /** Làm mới ngầm khi quay lại màn hình, để "Tiếp tục xem" khớp với tiến độ vừa xem. */
+    fun onScreenShown() {
+        val state = _uiState.value
+        if (state is HomeUiState.Public || state is HomeUiState.Personalized) {
+            loadHomeData(currentProfileStore.currentProfileId.value, silent = true)
+        }
+    }
+
+    private fun loadHomeData(profileId: String?, silent: Boolean = false) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.value = HomeUiState.Loading
+            if (!silent) _uiState.value = HomeUiState.Loading
             if (profileId == null) {
                 when (val result = getPublicHomeUseCase()) {
                     is Result.Success -> {
                         _uiState.value = HomeUiState.Public(result.data)
                     }
-                    is Result.Error -> {
+                    is Result.Error -> if (!silent) {
                         _uiState.value = HomeUiState.Error(result.message, result.requestId)
                     }
                 }
@@ -61,7 +69,7 @@ class HomeViewModel @Inject constructor(
                     is Result.Success -> {
                         _uiState.value = HomeUiState.Personalized(result.data)
                     }
-                    is Result.Error -> {
+                    is Result.Error -> if (!silent) {
                         _uiState.value = HomeUiState.Error(result.message, result.requestId)
                     }
                 }

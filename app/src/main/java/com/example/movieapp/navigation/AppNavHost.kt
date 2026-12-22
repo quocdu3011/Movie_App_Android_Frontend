@@ -139,6 +139,7 @@ fun AppNavHost(
                 onProfileSelected = { _ ->
                     navController.navigate(NavRoutes.HOME) {
                         popUpTo(NavRoutes.PROFILE_LIST) { inclusive = true }
+                        launchSingleTop = true
                     }
                 },
                 onCreateProfileClick = {
@@ -146,7 +147,10 @@ fun AppNavHost(
                 },
                 onEditProfileClick = { profileId ->
                     navController.navigate(NavRoutes.profileEdit(profileId))
-                }
+                },
+                onWatchHistoryClick = { navController.navigate(NavRoutes.WATCH_HISTORY) },
+                onPlansClick = { navController.navigate(NavRoutes.PLANS) },
+                onSettingsClick = { navController.navigate(NavRoutes.SETTINGS) }
             )
         }
 
@@ -179,6 +183,7 @@ fun AppNavHost(
                 movieId = movieId,
                 viewModel = detailViewModel,
                 profileId = null,
+                onBackClick = { navController.popBackStack() },
                 onPlayClick = { mId, pId, sId, profId ->
                     navController.navigate(NavRoutes.player(mId, pId, sId, profId ?: "active"))
                 }
@@ -214,11 +219,7 @@ fun AppNavHost(
 
         composable(NavRoutes.PLANS) {
             PlansScreen(
-                onSubscriptionSuccess = {
-                    navController.navigate(NavRoutes.HOME) {
-                        popUpTo(NavRoutes.PLANS) { inclusive = true }
-                    }
-                }
+                onSubscriptionSuccess = { navController.popBackStack() }
             )
         }
 

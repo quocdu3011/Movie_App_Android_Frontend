@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -30,7 +31,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,12 +54,14 @@ import com.example.movieapp.core.ui.theme.PrimaryCoral
 import com.example.movieapp.core.ui.theme.SecondaryGold
 import com.example.movieapp.core.ui.theme.TextPrimaryDark
 import com.example.movieapp.core.ui.theme.TextSecondaryDark
+import com.example.movieapp.domain.model.displayLabel
 
 @Composable
 fun MovieDetailScreen(
     movieId: String,
     viewModel: MovieDetailViewModel,
     profileId: String?,
+    onBackClick: () -> Unit,
     onPlayClick: (movieId: String, playableId: String, sourceItemId: String, profileId: String?) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -104,9 +106,10 @@ fun MovieDetailScreen(
                             .fillMaxWidth()
                             .height(300.dp)
                     ) {
-                        if (!movie.backdropUrl.isNullOrBlank()) {
+                        val headerImage = movie.backdropUrl ?: movie.posterUrl
+                        if (!headerImage.isNullOrBlank()) {
                             AsyncImage(
-                                model = movie.backdropUrl,
+                                model = headerImage,
                                 contentDescription = movie.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -134,6 +137,20 @@ fun MovieDetailScreen(
                                 )
                         )
 
+                        IconButton(
+                            onClick = onBackClick,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(16.dp)
+                                .background(DarkBackground.copy(alpha = 0.5f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại",
+                                tint = TextPrimaryDark
+                            )
+                        }
+
                         // Favorite Button on top right
                         IconButton(
                             onClick = { viewModel.toggleFavorite() },
@@ -141,6 +158,7 @@ fun MovieDetailScreen(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(16.dp)
+                                .background(DarkBackground.copy(alpha = 0.5f), CircleShape)
                         ) {
                             Icon(
                                 imageVector = if (uiState.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -150,12 +168,12 @@ fun MovieDetailScreen(
                         }
 
                         // Floating Circular Play Button
-                        if (canPlay && sourceItemId != null) {
+                        if (canPlay) {
                             FloatingActionButton(
                                 onClick = {
                                     onPlayClick(
                                         movie.id,
-                                        selectedPlayable!!.id,
+                                        selectedPlayable.id,
                                         sourceItemId,
                                         activeProfileId
                                     )
@@ -231,7 +249,7 @@ fun MovieDetailScreen(
                             }
 
                             if (movie.accessTier.isNotBlank()) {
-                                val isPremium = movie.accessTier.lowercase() == "vip" || movie.accessTier.lowercase() == "premium"
+                                val isPremium = movie.accessTier.lowercase() != "free"
                                 Text(
                                     text = if (isPremium) "Premium" else "Miễn phí",
                                     fontSize = 13.sp,
@@ -266,9 +284,8 @@ fun MovieDetailScreen(
                                     tint = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                val epLabel = continuePlayable.label.ifBlank { "Tập ${continuePlayable.episodeNumber ?: continuePlayable.sortOrder}" }
                                 Text(
-                                    text = "Xem tiếp $epLabel",
+                                    text = "Xem tiếp ${continuePlayable.displayLabel}",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -330,7 +347,10 @@ fun MovieDetailScreen(
                             }
                         }
 
-                        // Episodes list for selected season
+                    }
+
+                    // Episodes list for selected season
+                    if (detail.playableItems.isNotEmpty()) {
                         val currentSeasonPlayables = detail.playableItems
                             .filter { it.seasonNumber == uiState.selectedSeasonNumber }
                             .sortedBy { it.sortOrder }
@@ -363,7 +383,7 @@ fun MovieDetailScreen(
                                             containerColor = DarkSurface,
                                             labelColor = TextSecondaryDark
                                         ),
-                                        label = { Text(playable.label.ifBlank { "Tập ${playable.episodeNumber ?: playable.sortOrder}" }) }
+                                        label = { Text(playable.displayLabel) }
                                     )
                                 }
                             }
@@ -398,7 +418,7 @@ fun MovieDetailScreen(
                         ) {
                             items(uiState.availableSources) { source ->
                                 val label = source.serverLabel ?: source.serverKey ?: "Server"
-                                val isSelected = uiState.selectedSourceItem?.id == source.id
+                                val isSelected = uiState.selectedSourceItem?.sourceItemId == source.sourceItemId
                                 FilterChip(
                                     selected = isSelected,
                                     onClick = { viewModel.selectSourceItem(source) },

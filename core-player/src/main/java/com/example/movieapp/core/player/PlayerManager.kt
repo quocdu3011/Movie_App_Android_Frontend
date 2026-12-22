@@ -2,10 +2,12 @@ package com.example.movieapp.core.player
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -39,6 +41,11 @@ class PlayerManager @Inject constructor(
     private val _playerState = MutableStateFlow<PlayerState>(PlayerState.Idle)
     val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
 
+    private val _videoHeights = MutableStateFlow<List<Int>>(emptyList())
+
+    /** Các độ phân giải (chiều cao) mà luồng đang phát thực sự có, cao nhất trước. */
+    val videoHeights: StateFlow<List<Int>> = _videoHeights.asStateFlow()
+
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             updatePlayerState()
@@ -46,6 +53,17 @@ class PlayerManager @Inject constructor(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updatePlayerState()
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            _videoHeights.value = tracks.groups
+                .filter { it.type == C.TRACK_TYPE_VIDEO }
+                .flatMap { group ->
+                    (0 until group.length).filter(group::isTrackSupported).map { group.getTrackFormat(it).height }
+                }
+                .filter { it > 0 }
+                .distinct()
+                .sortedDescending()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -82,7 +100,8 @@ class PlayerManager @Inject constructor(
 
     fun seekBy(deltaMs: Long) {
         val player = exoPlayer ?: return
-        val newPos = (player.currentPosition + deltaMs).coerceIn(0L, player.duration.coerceAtLeast(0L))
+        val maxPos = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        val newPos = (player.currentPosition + deltaMs).coerceIn(0L, maxPos)
         player.seekTo(newPos)
     }
 
@@ -90,8 +109,18 @@ class PlayerManager @Inject constructor(
         exoPlayer?.playbackParameters = androidx.media3.common.PlaybackParameters(speed)
     }
 
-    fun getPlaybackSpeed(): Float {
-        return exoPlayer?.playbackParameters?.speed ?: 1.0f
+    /** null = tự động theo băng thông. */
+    fun setVideoHeight(height: Int?) {
+        val player = exoPlayer ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearVideoSizeConstraints()
+            .apply {
+                if (height != null) {
+                    setMinVideoSize(0, height)
+                    setMaxVideoSize(Int.MAX_VALUE, height)
+                }
+            }
+            .build()
     }
 
     fun release() {
@@ -99,6 +128,7 @@ class PlayerManager @Inject constructor(
         exoPlayer?.release()
         exoPlayer = null
         _playerState.value = PlayerState.Idle
+        _videoHeights.value = emptyList()
     }
 
     fun currentPositionSeconds(): Int {
@@ -115,10 +145,18 @@ class PlayerManager @Inject constructor(
     fun getPlayer(): Player? = exoPlayer
 
     private fun getOrCreatePlayer(): ExoPlayer {
-        return exoPlayer ?: ExoPlayer.Builder(context).build().also { newPlayer ->
-            newPlayer.addListener(listener)
-            exoPlayer = newPlayer
-        }
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        return exoPlayer ?: ExoPlayer.Builder(context)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .also { newPlayer ->
+                newPlayer.addListener(listener)
+                exoPlayer = newPlayer
+            }
     }
 
     private fun updatePlayerState() {

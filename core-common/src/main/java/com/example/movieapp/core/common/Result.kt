@@ -1,13 +1,20 @@
 package com.example.movieapp.core.common
 
+import java.io.IOException
+
 sealed interface Result<out T> {
     data class Success<out T>(val data: T) : Result<T>
     data class Error(
         val code: String,
         val message: String,
         val requestId: String? = null,
-        val throwable: Throwable? = null
-    ) : Result<Nothing>
+        val throwable: Throwable? = null,
+        val httpStatus: Int? = null
+    ) : Result<Nothing> {
+        /** Lỗi tạm thời (mất mạng, server quá tải): thử lại được, không phải bị server từ chối. */
+        val isTransient: Boolean
+            get() = throwable is IOException || httpStatus == 429 || (httpStatus ?: 0) >= 500
+    }
 }
 
 inline fun <T> Result<T>.getOrNull(): T? = when (this) {

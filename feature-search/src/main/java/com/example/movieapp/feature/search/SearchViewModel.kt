@@ -8,6 +8,7 @@ import com.example.movieapp.domain.store.CurrentProfileStore
 import com.example.movieapp.domain.usecase.BrowseMoviesUseCase
 import com.example.movieapp.domain.usecase.SearchMoviesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +21,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
@@ -50,11 +50,8 @@ class SearchViewModel @Inject constructor(
             .debounce(300)
             .distinctUntilChanged()
             .onEach { q ->
-                if (q.isNotBlank()) {
-                    performSearch(q, page = 1)
-                } else if (!_filter.value.isActive) {
-                    _uiState.value = SearchUiState.History(searchHistory.value)
-                }
+                if (q.isNotBlank()) searchHistoryStorage.addQuery(q)
+                loadFirstPage()
             }
             .launchIn(viewModelScope)
 
@@ -67,26 +64,17 @@ class SearchViewModel @Inject constructor(
 
     fun onQueryChanged(newQuery: String) {
         _query.value = newQuery
-        if (newQuery.isBlank() && !_filter.value.isActive) {
-            _uiState.value = SearchUiState.History(searchHistory.value)
-        }
+        if (newQuery.isBlank() && !_filter.value.isActive) loadFirstPage()
     }
 
     fun onFilterChanged(newFilter: SearchFilter) {
         _filter.value = newFilter
-        if (newFilter.isActive) {
-            performBrowse(page = 1)
-        } else if (_query.value.isNotBlank()) {
-            performSearch(_query.value, page = 1)
-        } else {
-            _uiState.value = SearchUiState.History(searchHistory.value)
-        }
+        loadFirstPage()
     }
 
-    fun onHistoryItemClick(historyQuery: String) {
-        _query.value = historyQuery
-        performSearch(historyQuery, page = 1)
-    }
+    fun retry() = loadFirstPage()
+
+    fun onHistoryItemClick(historyQuery: String) = onQueryChanged(historyQuery)
 
     fun onRemoveHistoryItem(historyQuery: String) {
         viewModelScope.launch {
@@ -106,114 +94,71 @@ class SearchViewModel @Inject constructor(
             return
         }
 
-        val nextPage = currentState.page + 1
         _uiState.value = currentState.copy(isLoadingMore = true)
-
-        viewModelScope.launch {
-            val profileId = currentProfileStore.currentProfileId.value
-            val result = if (currentState.isBrowseMode || _filter.value.isActive) {
-                val f = _filter.value
-                browseMoviesUseCase(
+        // Dùng chung searchJob: đổi từ khóa sẽ hủy trang đang tải, tránh kết quả cũ ghi đè kết quả mới.
+        searchJob = viewModelScope.launch {
+            val nextPage = currentState.page + 1
+            _uiState.value = when (val result = fetch(nextPage)) {
+                is Result.Success -> currentState.copy(
+                    // Danh mục có thể đổi giữa hai lần gọi; id trùng sẽ làm LazyGrid crash.
+                    movies = (currentState.movies + result.data).distinctBy { it.id },
                     page = nextPage,
-                    pageSize = 24,
-                    genre = f.genre,
-                    country = f.country,
-                    year = f.year,
-                    type = f.type,
-                    contentKind = f.contentKind,
-                    sourceType = f.sourceType,
-                    provider = f.provider,
-                    sort = f.sort,
-                    profileId = profileId
+                    canLoadMore = result.data.size >= PAGE_SIZE
                 )
-            } else {
-                searchMoviesUseCase(
-                    q = _query.value,
-                    page = nextPage,
-                    pageSize = 24,
-                    profileId = profileId
-                )
-            }
-
-            when (result) {
-                is Result.Success -> {
-                    val newItems = result.data
-                    val updatedMovies = currentState.movies + newItems
-                    _uiState.value = currentState.copy(
-                        movies = updatedMovies,
-                        page = nextPage,
-                        canLoadMore = newItems.size >= 24,
-                        isLoadingMore = false
-                    )
-                }
-                is Result.Error -> {
-                    _uiState.value = currentState.copy(isLoadingMore = false)
-                }
+                is Result.Error -> currentState
             }
         }
     }
 
-    private fun performSearch(q: String, page: Int) {
+    private fun loadFirstPage() {
         searchJob?.cancel()
+        val browse = _filter.value.isActive
+        if (_query.value.isBlank() && !browse) {
+            _uiState.value = SearchUiState.History(searchHistory.value)
+            return
+        }
         searchJob = viewModelScope.launch {
             _uiState.value = SearchUiState.Loading
-            searchHistoryStorage.addQuery(q)
-            val profileId = currentProfileStore.currentProfileId.value
-            when (val result = searchMoviesUseCase(q = q, page = page, pageSize = 24, profileId = profileId)) {
-                is Result.Success -> {
-                    _uiState.value = SearchUiState.Success(
-                        movies = result.data,
-                        page = page,
-                        canLoadMore = result.data.size >= 24,
-                        isBrowseMode = false
-                    )
-                }
-                is Result.Error -> {
-                    _uiState.value = SearchUiState.Error(
-                        message = result.message,
-                        code = result.code,
-                        requestId = result.requestId
-                    )
-                }
+            _uiState.value = when (val result = fetch(page = 1)) {
+                is Result.Success -> SearchUiState.Success(
+                    movies = result.data.distinctBy { it.id },
+                    page = 1,
+                    canLoadMore = result.data.size >= PAGE_SIZE,
+                    isBrowseMode = browse
+                )
+                is Result.Error -> SearchUiState.Error(
+                    message = result.message,
+                    code = result.code,
+                    requestId = result.requestId
+                )
             }
         }
     }
 
-    private fun performBrowse(page: Int) {
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            _uiState.value = SearchUiState.Loading
-            val profileId = currentProfileStore.currentProfileId.value
-            val f = _filter.value
-            when (val result = browseMoviesUseCase(
-                page = page,
-                pageSize = 24,
-                genre = f.genre,
-                country = f.country,
-                year = f.year,
-                type = f.type,
-                contentKind = f.contentKind,
-                sourceType = f.sourceType,
-                provider = f.provider,
-                sort = f.sort,
-                profileId = profileId
-            )) {
-                is Result.Success -> {
-                    _uiState.value = SearchUiState.Success(
-                        movies = result.data,
-                        page = page,
-                        canLoadMore = result.data.size >= 24,
-                        isBrowseMode = true
-                    )
-                }
-                is Result.Error -> {
-                    _uiState.value = SearchUiState.Error(
-                        message = result.message,
-                        code = result.code,
-                        requestId = result.requestId
-                    )
-                }
-            }
+    private suspend fun fetch(page: Int): Result<List<Movie>> {
+        val profileId = currentProfileStore.currentProfileId.value
+        val q = _query.value.trim()
+        val f = _filter.value
+        if (!f.isActive) {
+            return searchMoviesUseCase(q = q, page = page, pageSize = PAGE_SIZE, profileId = profileId)
         }
+        return browseMoviesUseCase(
+            page = page,
+            pageSize = PAGE_SIZE,
+            q = q.ifBlank { null },
+            genre = f.genre,
+            country = f.country,
+            year = f.year,
+            type = f.type,
+            contentKind = f.contentKind,
+            sourceType = f.sourceType,
+            provider = f.provider,
+            sort = f.sort,
+            profileId = profileId
+        )
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 24
     }
 }

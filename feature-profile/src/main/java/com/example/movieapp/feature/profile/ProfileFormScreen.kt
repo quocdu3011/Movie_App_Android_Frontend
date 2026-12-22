@@ -86,7 +86,7 @@ fun ProfileFormScreen(
                     ErrorView(
                         message = state.message,
                         requestId = state.requestId,
-                        onRetry = { viewModel.loadProfileForForm(null) }
+                        onRetry = viewModel::retry
                     )
                 }
 

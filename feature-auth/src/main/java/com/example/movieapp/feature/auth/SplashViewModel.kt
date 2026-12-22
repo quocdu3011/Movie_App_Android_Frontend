@@ -31,7 +31,12 @@ class SplashViewModel @Inject constructor(
                     }
                 }
                 is Result.Error -> {
-                    _uiState.value = SplashUiState.Unauthenticated
+                    // Mất mạng không có nghĩa là hết phiên: cho thử lại thay vì bắt đăng nhập lại.
+                    _uiState.value = if (result.isTransient) {
+                        SplashUiState.Offline(result.message)
+                    } else {
+                        SplashUiState.Unauthenticated
+                    }
                 }
             }
         }

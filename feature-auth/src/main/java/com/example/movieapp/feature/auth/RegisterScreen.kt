@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.movieapp.core.ui.component.ErrorView
 import com.example.movieapp.core.ui.component.LoadingIndicator
 import com.example.movieapp.core.ui.component.PrimaryButton
 
@@ -59,7 +61,9 @@ fun RegisterScreen(
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -107,7 +111,7 @@ fun RegisterScreen(
 
             PrimaryButton(
                 text = "Đăng Ký",
-                onClick = { viewModel.register(email, password, fullName) },
+                onClick = { viewModel.register(email.trim(), password, fullName) },
                 enabled = uiState !is AuthUiState.Loading && email.isNotBlank() && fullName.isNotBlank() && password.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -121,11 +125,18 @@ fun RegisterScreen(
             if (uiState is AuthUiState.Error) {
                 val errorState = uiState as AuthUiState.Error
                 Spacer(modifier = Modifier.height(16.dp))
-                ErrorView(
-                    message = errorState.message,
-                    requestId = errorState.requestId,
-                    onRetry = { viewModel.register(email, password, fullName) }
+                Text(
+                    text = errorState.message,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center
                 )
+                errorState.requestId?.let {
+                    Text(
+                        text = "Mã hỗ trợ: $it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 

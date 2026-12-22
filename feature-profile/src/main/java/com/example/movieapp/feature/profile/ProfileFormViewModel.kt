@@ -46,6 +46,8 @@ class ProfileFormViewModel @Inject constructor(
         loadProfileForForm(profileIdArg)
     }
 
+    fun retry() = loadProfileForForm(profileIdArg)
+
     fun loadProfileForForm(id: String?) {
         if (id == null) {
             _uiState.value = ProfileFormUiState.Loaded(isEditMode = false)

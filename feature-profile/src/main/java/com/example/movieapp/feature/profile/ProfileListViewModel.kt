@@ -8,11 +8,12 @@ import com.example.movieapp.domain.store.CurrentProfileStore
 import com.example.movieapp.domain.usecase.DeleteProfileUseCase
 import com.example.movieapp.domain.usecase.GetProfilesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 sealed interface ProfileListUiState {
     data object Loading : ProfileListUiState
@@ -30,13 +31,18 @@ class ProfileListViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<ProfileListUiState>(ProfileListUiState.Loading)
     val uiState: StateFlow<ProfileListUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+
     init {
         loadProfiles()
     }
 
     fun loadProfiles() {
-        viewModelScope.launch {
-            _uiState.value = ProfileListUiState.Loading
+        // Màn hình gọi lại mỗi lần hiển thị (vd. sau khi tạo/sửa hồ sơ); giữ danh sách cũ khi làm mới.
+        if (loadJob?.isActive == true) return
+        val silent = _uiState.value is ProfileListUiState.Success
+        loadJob = viewModelScope.launch {
+            if (!silent) _uiState.value = ProfileListUiState.Loading
             when (val result = getProfilesUseCase()) {
                 is Result.Success -> {
                     val activeId = currentProfileStore.currentProfileId.value
@@ -45,7 +51,7 @@ class ProfileListViewModel @Inject constructor(
                         activeProfileId = activeId
                     )
                 }
-                is Result.Error -> {
+                is Result.Error -> if (!silent) {
                     _uiState.value = ProfileListUiState.Error(
                         message = result.message,
                         code = result.code,

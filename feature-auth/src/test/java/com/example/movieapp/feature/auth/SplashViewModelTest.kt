@@ -74,4 +74,18 @@ class SplashViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state is SplashUiState.Unauthenticated)
     }
+
+    @Test
+    fun `checkSession offers retry instead of login when offline`() = runTest {
+        coEvery { restoreSessionUseCase() } returns Result.Error(
+            code = "CLIENT_ERROR",
+            message = "offline",
+            throwable = java.io.IOException()
+        )
+
+        viewModel.checkSession()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is SplashUiState.Offline)
+    }
 }

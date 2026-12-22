@@ -21,10 +21,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -36,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,10 +69,16 @@ fun ProfileListScreen(
     onProfileSelected: (String) -> Unit,
     onCreateProfileClick: () -> Unit,
     onEditProfileClick: (String) -> Unit,
+    onWatchHistoryClick: () -> Unit,
+    onPlansClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     viewModel: ProfileListViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var profileToDelete by remember { mutableStateOf<Profile?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.loadProfiles() }
 
     Scaffold(
         containerColor = DarkBackground,
@@ -80,6 +90,26 @@ fun ProfileListScreen(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
+                },
+                actions = {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Tùy chọn", tint = TextPrimaryDark)
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        listOf(
+                            "Lịch sử xem" to onWatchHistoryClick,
+                            "Gói dịch vụ" to onPlansClick,
+                            "Cài đặt tài khoản" to onSettingsClick
+                        ).forEach { (label, onClick) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    showMenu = false
+                                    onClick()
+                                }
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = DarkBackground

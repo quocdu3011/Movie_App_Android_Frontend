@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.movieapp.core.ui.component.ErrorView
 import com.example.movieapp.core.ui.component.LoadingIndicator
 
 @Composable
@@ -57,7 +58,12 @@ fun SplashScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            LoadingIndicator()
+            val state = uiState
+            if (state is SplashUiState.Offline) {
+                ErrorView(message = state.message, onRetry = viewModel::checkSession)
+            } else {
+                LoadingIndicator()
+            }
         }
     }
 }

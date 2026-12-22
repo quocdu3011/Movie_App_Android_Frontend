@@ -45,7 +45,8 @@ class DataStoreSearchHistoryStorage @Inject constructor(
             val currentList = if (raw.isBlank()) mutableListOf()
             else raw.split(delimiter).filter { it.isNotBlank() }.toMutableList()
 
-            currentList.remove(trimmed)
+            // Tìm kiếm chạy khi đang gõ: bỏ các từ khóa dở dang ("ng", "ngư") của chính từ khóa này.
+            currentList.removeAll { trimmed.startsWith(it, ignoreCase = true) }
             currentList.add(0, trimmed)
             val updatedList = currentList.take(10)
             prefs[historyKey] = updatedList.joinToString(delimiter)

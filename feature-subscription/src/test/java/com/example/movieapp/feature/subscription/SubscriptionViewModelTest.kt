@@ -135,4 +135,31 @@ class SubscriptionViewModelTest {
 
         assertTrue(viewModel.uiState.value is SubscriptionUiState.PaymentPendingTimeout)
     }
+
+    @Test
+    fun `subscribe reuses idempotency key after network error so no second order is created`() = runTest {
+        val plan = Plan(
+            id = "plan1", name = "Basic Plan", price = 50000, currency = "VND",
+            durationDays = 30, maxConcurrentStreams = 1, maxResolution = "1080p", version = "1"
+        )
+        val keys = mutableListOf<String>()
+        coEvery { getPlansUseCase() } returns Result.Success(listOf(plan))
+        coEvery { getCurrentSubscriptionUseCase() } returns Result.Success(null)
+        coEvery { subscribeUseCase("plan1", "card", capture(keys)) } returnsMany listOf(
+            Result.Error(code = "CLIENT_ERROR", message = "", throwable = java.io.IOException()),
+            Result.Error(code = "HTTP_400", message = "", httpStatus = 400),
+            Result.Error(code = "HTTP_400", message = "", httpStatus = 400)
+        )
+        viewModel = SubscriptionViewModel(getPlansUseCase, subscribeUseCase, getCurrentSubscriptionUseCase)
+
+        repeat(3) {
+            viewModel.loadPlans()
+            testDispatcher.scheduler.runCurrent()
+            viewModel.subscribe()
+            testDispatcher.scheduler.runCurrent()
+        }
+
+        assertEquals(keys[0], keys[1]) // kết quả chưa rõ: giữ key
+        assertTrue(keys[1] != keys[2]) // server đã từ chối: đơn mới
+    }
 }

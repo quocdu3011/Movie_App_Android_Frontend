@@ -25,8 +25,7 @@ data class PlayerUiState(
     val previousPlayableItem: PlayableItem? = null,
     val nextPlayableItem: PlayableItem? = null,
     val currentSpeed: Float = 1.0f,
-    val currentQuality: String = "Tự động",
-    val availableQualities: List<String> = listOf("Tự động", "1080p", "720p", "480p", "360p"),
+    val currentQuality: Int? = null,
     val errorMessage: String? = null,
-    val canRetryManually: Boolean = false
+    val isFinished: Boolean = false
 )

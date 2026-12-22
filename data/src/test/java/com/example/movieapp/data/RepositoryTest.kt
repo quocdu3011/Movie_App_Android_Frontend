@@ -1,5 +1,12 @@
 package com.example.movieapp.data
 
+import com.example.movieapp.data.remote.dto.LogoutRequestDto
+import com.example.movieapp.data.repository.safeApiCall
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertFalse
+import retrofit2.HttpException
 import com.example.movieapp.core.common.Result
 import com.example.movieapp.core.network.DeviceIdProvider
 import com.example.movieapp.core.network.TokenStorage
@@ -127,5 +134,40 @@ class RepositoryTest {
                 match { it.seq == "1" && it.positionSeconds == 30 && it.durationSeconds == 1200 }
             )
         }
+    }
+
+    @Test
+    fun `logout revokes the stored refresh token and clears storage`() = runTest {
+        val authApi = mockk<AuthApi>()
+        val tokenStorage = mockk<TokenStorage>(relaxed = true)
+        coEvery { tokenStorage.getRefreshToken() } returns "refresh_123"
+        coEvery { authApi.logout(any()) } throws IOException("offline")
+
+        AuthRepositoryImpl(authApi, mockk(), tokenStorage, json).logout("")
+
+        coVerify { authApi.logout(LogoutRequestDto("refresh_123")) }
+        coVerify { tokenStorage.clear() }
+    }
+
+    @Test
+    fun `safeApiCall classifies errors and never swallows cancellation`() = runTest {
+        suspend fun errorFor(e: Exception) =
+            safeApiCall<Unit, Unit>(json, { throw e }, { }) as Result.Error
+
+        assertTrue(errorFor(IOException()).isTransient)
+        assertTrue(errorFor(HttpException(Response.error<Unit>(503, "".toResponseBody()))).isTransient)
+
+        val body = """{"success":false,"data":null,"error":{"code":"LEASE_LOST","message":"m"},"requestId":"r"}"""
+        val rejected = errorFor(HttpException(Response.error<Unit>(409, body.toResponseBody())))
+        assertFalse(rejected.isTransient)
+        assertEquals("LEASE_LOST", rejected.code)
+
+        var cancelled = false
+        try {
+            errorFor(CancellationException())
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
     }
 }

@@ -61,3 +61,19 @@ data class MovieDetail(
     val playableItems: List<PlayableItem> = emptyList(),
     val sources: List<SourceItem> = emptyList()
 )
+
+
+val PlayableItem.displayLabel: String
+    get() = label.ifBlank { "Tập ${episodeNumber ?: sortOrder}" }
+
+/** Nguồn phát dùng được cho một tập; nếu không nguồn nào khớp tập thì trả về mọi nguồn hợp lệ. */
+fun MovieDetail.sourcesFor(playableId: String?): List<SourceItem> {
+    val valid = sources.filter { source ->
+        !source.sourceItemId.isNullOrBlank() &&
+                (source.sourceStatus in listOf("available", "unknown", "active") || source.sourceStatus.isBlank())
+    }
+    if (playableId == null) return valid
+    return valid
+        .filter { it.playableId == playableId || it.playableId.isNullOrBlank() }
+        .ifEmpty { valid }
+}

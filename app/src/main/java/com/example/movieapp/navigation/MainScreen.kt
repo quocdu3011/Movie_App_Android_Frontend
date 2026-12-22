@@ -1,9 +1,10 @@
 package com.example.movieapp.navigation
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -13,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.movieapp.core.ui.theme.DarkBackground
@@ -38,9 +38,8 @@ fun MainScreen() {
         NavRoutes.HOME,
         NavRoutes.PUBLIC_HOME,
         NavRoutes.SEARCH,
-        NavRoutes.FAVORITES,
-        NavRoutes.PROFILE_LIST
-    )
+        NavRoutes.FAVORITES
+    ) || (currentRoute == NavRoutes.PROFILE_LIST && navController.previousBackStackEntry != null) // ẩn khi chưa chọn hồ sơ
 
     Scaffold(
         containerColor = DarkBackground,
@@ -48,7 +47,7 @@ fun MainScreen() {
             if (showBottomBar) {
                 NavigationBar(
                     containerColor = DarkSurface,
-                    tonalElevation = 8.dp
+                    tonalElevation = 0.dp
                 ) {
                     bottomNavItems.forEach { item ->
                         val isSelected = currentRoute == item.route ||
@@ -59,7 +58,9 @@ fun MainScreen() {
                             onClick = {
                                 if (currentRoute != item.route) {
                                     navController.navigate(item.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
+                                        // Splash (đích bắt đầu) đã bị gỡ khỏi stack nên phải neo vào Home,
+                                        // nếu không mỗi lần đổi tab lại chồng thêm một màn hình mới.
+                                        popUpTo(NavRoutes.HOME) {
                                             saveState = true
                                         }
                                         launchSingleTop = true
@@ -87,7 +88,10 @@ fun MainScreen() {
     ) { paddingValues ->
         AppNavHost(
             navController = navController,
-            modifier = Modifier.padding(paddingValues)
+            modifier = Modifier
+                .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
         )
     }
 }

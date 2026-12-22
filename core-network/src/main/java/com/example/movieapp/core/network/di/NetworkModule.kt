@@ -15,10 +15,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
@@ -27,12 +28,19 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
+    // Dùng chung kết nối giữa các client. Không dùng chung Dispatcher: TokenAuthenticator chặn luồng
+    // của backend client trong lúc chờ refresh, nên refresh phải có hàng đợi riêng.
+    private val connectionPool = ConnectionPool()
+
     @Provides
     @Singleton
+    @OptIn(ExperimentalSerializationApi::class)
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
         encodeDefaults = true
+        // Bỏ field null khỏi request: PATCH hồ sơ không được xóa avatar khi chỉ đổi tên.
+        explicitNulls = false
     }
 
     @Provides
@@ -49,11 +57,8 @@ object NetworkModule {
     @Singleton
     @RefreshClient
     fun provideRefreshOkHttpClient(): OkHttpClient {
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
         return OkHttpClient.Builder()
-            .addInterceptor(logging)
+            .connectionPool(connectionPool)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -82,10 +87,8 @@ object NetworkModule {
         tokenAuthenticator: TokenAuthenticator,
         cookieJarProvider: SharedCookieJarProvider
     ): OkHttpClient {
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
         return OkHttpClient.Builder()
+            .connectionPool(connectionPool)
             .addInterceptor(authInterceptor)
             .authenticator(tokenAuthenticator)
             .cookieJar(cookieJarProvider.cookieJar)
@@ -103,6 +106,7 @@ object NetworkModule {
         // MediaHttpClient MUST NOT have AuthInterceptor or TokenAuthenticator
         // BUT MUST share the exact same CookieJar as BackendApiClient
         return OkHttpClient.Builder()
+            .connectionPool(connectionPool)
             .cookieJar(cookieJarProvider.cookieJar)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
