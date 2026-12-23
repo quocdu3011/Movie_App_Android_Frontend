@@ -14,6 +14,9 @@ import com.example.movieapp.core.network.model.ApiResponseDto
 import com.example.movieapp.core.network.model.ErrorDto
 import com.example.movieapp.core.network.model.TokenPairDto
 import com.example.movieapp.data.remote.api.AuthApi
+import com.example.movieapp.data.remote.api.CatalogApi
+import com.example.movieapp.data.remote.dto.HomeSectionDto
+import com.example.movieapp.domain.model.HomeSection
 import com.example.movieapp.data.remote.api.ProfileApi
 import com.example.movieapp.data.remote.api.StreamingApi
 import com.example.movieapp.data.remote.dto.PlaybackProgressAckDto
@@ -35,6 +38,22 @@ import retrofit2.Response
 class RepositoryTest {
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun `public home reads the section list the server returns`() = runTest {
+        val body = """{"success":true,"data":[
+            {"type":"new_releases","name":"Mới phát hành","items":[{"id":"m1","title":"Phim 1"}]},
+            {"type":"country:viet-nam","name":"Top phim Việt Nam","items":[{"id":"m2","title":"Phim 2"}]}
+        ],"error":null,"requestId":"r"}"""
+        val api = mockk<CatalogApi>()
+        coEvery { api.getCatalogHome(any()) } returns json.decodeFromString<ApiResponseDto<List<HomeSectionDto>>>(body)
+
+        val home = (CatalogRepositoryImpl(api, json).getPublicHome(10) as Result.Success).data
+
+        val sections = home.sections.map { it as HomeSection.Other }
+        assertEquals(listOf("Mới phát hành", "Top phim Việt Nam"), sections.map { it.name })
+        assertEquals(listOf("m1", "m2"), sections.map { it.items.single().id })
+    }
 
     @Test
     fun `AuthRepositoryImpl login saves tokens on success`() = runTest {

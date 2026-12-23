@@ -1,8 +1,6 @@
 package com.example.movieapp.data
 
 import com.example.movieapp.data.mapper.toDomain
-import com.example.movieapp.data.remote.dto.CatalogHomeDto
-import com.example.movieapp.data.remote.dto.CatalogHomeSectionDto
 import com.example.movieapp.data.remote.dto.CountryRefDto
 import com.example.movieapp.data.remote.dto.GenreRefDto
 import com.example.movieapp.data.remote.dto.HomeSectionDto

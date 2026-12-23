@@ -1,6 +1,6 @@
 package com.example.movieapp.data.mapper
 
-import com.example.movieapp.data.remote.dto.CatalogHomeDto
+import com.example.movieapp.data.remote.dto.HomeSectionDto
 import com.example.movieapp.data.remote.dto.CountryRefDto
 import com.example.movieapp.data.remote.dto.GenreRefDto
 import com.example.movieapp.data.remote.dto.HistoryItemDto
@@ -104,43 +104,38 @@ fun MovieDetailDto.toDomain(): MovieDetail {
     )
 }
 
-fun CatalogHomeDto.toDomain(): CatalogHome = CatalogHome(
-    newReleases = newReleases?.items?.map { it.toDomain() } ?: emptyList(),
-    topRated = topRated?.items?.map { it.toDomain() } ?: emptyList(),
-    trending = trending?.items?.map { it.toDomain() } ?: emptyList()
-)
+fun List<HomeSectionDto>.toDomain(json: Json): CatalogHome = CatalogHome(map { it.toDomain(json) })
 
-fun PersonalizedHomeDto.toDomain(json: Json): PersonalizedHome {
-    val mappedSections = sections.map { sectionDto ->
-        when (sectionDto.type) {
-            "continue_watching" -> {
-                val items = sectionDto.items.mapNotNull { element ->
-                    try { json.decodeFromJsonElement<HistoryItemDto>(element).toDomain() } catch (_: Exception) { null }
-                }
-                HomeSection.ContinueWatching(items.filterNot { it.tombstone })
+fun HomeSectionDto.toDomain(json: Json): HomeSection {
+    return when (type) {
+        "continue_watching" -> {
+            val mapped = items.mapNotNull { element ->
+                try { json.decodeFromJsonElement<HistoryItemDto>(element).toDomain() } catch (_: Exception) { null }
             }
-            "catalog_new_releases" -> {
-                val items = sectionDto.items.mapNotNull { element ->
-                    try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
-                }
-                HomeSection.CatalogNewReleases(items)
+            HomeSection.ContinueWatching(mapped.filterNot { it.tombstone })
+        }
+        "catalog_new_releases" -> {
+            val mapped = items.mapNotNull { element ->
+                try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
             }
-            "fallback_new_releases" -> {
-                val items = sectionDto.items.mapNotNull { element ->
-                    try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
-                }
-                HomeSection.FallbackNewReleases(sectionDto.reason ?: "recommendation_unavailable", items)
+            HomeSection.CatalogNewReleases(mapped)
+        }
+        "fallback_new_releases" -> {
+            val mapped = items.mapNotNull { element ->
+                try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
             }
-            else -> {
-                val items = sectionDto.items.mapNotNull { element ->
-                    try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
-                }
-                HomeSection.Other(sectionDto.type, items)
+            HomeSection.FallbackNewReleases(reason ?: "recommendation_unavailable", mapped)
+        }
+        else -> {
+            val mapped = items.mapNotNull { element ->
+                try { json.decodeFromJsonElement<MovieDto>(element).toDomain() } catch (_: Exception) { null }
             }
+            HomeSection.Other(type, mapped, name)
         }
     }
-    return PersonalizedHome(
-        profileId = profileId,
-        sections = mappedSections
-    )
 }
+
+fun PersonalizedHomeDto.toDomain(json: Json): PersonalizedHome = PersonalizedHome(
+    profileId = profileId,
+    sections = sections.map { it.toDomain(json) }
+)

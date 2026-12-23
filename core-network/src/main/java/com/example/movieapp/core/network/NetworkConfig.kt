@@ -20,12 +20,12 @@ object NetworkConfig {
     /**
      * Placeholder for staging environment (HTTPS required).
      */
-    const val STAGING_BASE_URL = "https://movie.tft5s.com/"
+    const val STAGING_BASE_URL = "https://movie.locketgold.vn/"
     
     /**
      * Placeholder for production environment (HTTPS required).
      */
-    const val PROD_BASE_URL = "https://movie.tft5s.com/"
+    const val PROD_BASE_URL = "https://movie.locketgold.vn/"
 
     /**
      * Active Base URL used by Retrofit clients.

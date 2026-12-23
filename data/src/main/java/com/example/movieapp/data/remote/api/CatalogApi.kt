@@ -2,7 +2,7 @@ package com.example.movieapp.data.remote.api
 
 import com.example.movieapp.core.network.model.ApiResponseDto
 import com.example.movieapp.core.network.model.PagedResponseDto
-import com.example.movieapp.data.remote.dto.CatalogHomeDto
+import com.example.movieapp.data.remote.dto.HomeSectionDto
 import com.example.movieapp.data.remote.dto.MovieDetailDto
 import com.example.movieapp.data.remote.dto.MovieDto
 import com.example.movieapp.data.remote.dto.PersonalizedHomeDto
@@ -15,7 +15,7 @@ interface CatalogApi {
     @GET("catalog/home")
     suspend fun getCatalogHome(
         @Query("pageSize") pageSize: Int? = null
-    ): ApiResponseDto<CatalogHomeDto>
+    ): ApiResponseDto<List<HomeSectionDto>>
 
     @GET("catalog/movies")
     suspend fun getMovies(

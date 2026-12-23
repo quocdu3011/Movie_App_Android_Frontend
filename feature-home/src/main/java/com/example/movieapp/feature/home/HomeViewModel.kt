@@ -4,10 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.movieapp.core.common.Result
 import com.example.movieapp.domain.store.CurrentProfileStore
+import com.example.movieapp.domain.model.HomeSection
 import com.example.movieapp.domain.usecase.GetPersonalizedHomeUseCase
+import com.example.movieapp.domain.usecase.GetProfilesUseCase
 import com.example.movieapp.domain.usecase.GetPublicHomeUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +23,8 @@ import javax.inject.Inject
 class HomeViewModel @Inject constructor(
     private val currentProfileStore: CurrentProfileStore,
     private val getPublicHomeUseCase: GetPublicHomeUseCase,
-    private val getPersonalizedHomeUseCase: GetPersonalizedHomeUseCase
+    private val getPersonalizedHomeUseCase: GetPersonalizedHomeUseCase,
+    private val getProfilesUseCase: GetProfilesUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
@@ -65,15 +70,39 @@ class HomeViewModel @Inject constructor(
                     }
                 }
             } else {
+                val categories = async { loadCategories(profileId) }
                 when (val result = getPersonalizedHomeUseCase(profileId)) {
                     is Result.Success -> {
-                        _uiState.value = HomeUiState.Personalized(result.data)
+                        val sections = mergeSections(result.data.sections, categories.await())
+                        _uiState.value = HomeUiState.Personalized(result.data.copy(sections = sections))
                     }
                     is Result.Error -> if (!silent) {
                         _uiState.value = HomeUiState.Error(result.message, result.requestId)
                     }
                 }
             }
+        }
+    }
+
+    /** /home không trả danh mục, nên lấy từ trang chủ công khai. Lỗi ở đây không được làm hỏng trang chủ. */
+    private suspend fun loadCategories(profileId: String): List<HomeSection> = coroutineScope {
+        val profiles = async { (getProfilesUseCase() as? Result.Success)?.data }
+        val sections = (getPublicHomeUseCase() as? Result.Success)?.data?.sections.orEmpty()
+        // Trang chủ công khai không lọc theo hồ sơ; chưa biết chắc là người lớn thì coi như trẻ em.
+        val isKids = profiles.await()?.firstOrNull { it.id == profileId }?.isKids ?: true
+        if (!isKids) {
+            sections
+        } else {
+            sections.filterIsInstance<HomeSection.Other>()
+                .map { section -> section.copy(items = section.items.filter { it.isKidsSafe }) }
+        }
+    }
+
+    private fun mergeSections(personal: List<HomeSection>, categories: List<HomeSection>): List<HomeSection> {
+        val hasNewReleases = personal.any { it is HomeSection.CatalogNewReleases && it.items.isNotEmpty() }
+        val shownTypes = personal.filterIsInstance<HomeSection.Other>().filter { it.items.isNotEmpty() }.map { it.type }
+        return personal + categories.filterNot {
+            it is HomeSection.Other && (it.type in shownTypes || (hasNewReleases && it.type == "new_releases"))
         }
     }
 }

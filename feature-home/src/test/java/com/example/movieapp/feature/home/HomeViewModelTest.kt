@@ -9,6 +9,8 @@ import com.example.movieapp.domain.model.PersonalizedHome
 import com.example.movieapp.domain.store.CurrentProfileStore
 import com.example.movieapp.domain.usecase.GetPersonalizedHomeUseCase
 import com.example.movieapp.domain.usecase.GetPublicHomeUseCase
+import com.example.movieapp.domain.usecase.GetProfilesUseCase
+import com.example.movieapp.domain.model.Profile
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,7 @@ class HomeViewModelTest {
     }
     private val getPublicHomeUseCase = mockk<GetPublicHomeUseCase>()
     private val getPersonalizedHomeUseCase = mockk<GetPersonalizedHomeUseCase>()
+    private val getProfilesUseCase = mockk<GetProfilesUseCase>()
 
     private lateinit var viewModel: HomeViewModel
 
@@ -55,17 +58,17 @@ class HomeViewModelTest {
             version = "1", createdAt = "", updatedAt = ""
         )
         coEvery { getPublicHomeUseCase() } returns Result.Success(
-            CatalogHome(newReleases = listOf(sampleMovie))
+            CatalogHome(listOf(HomeSection.Other("new_releases", listOf(sampleMovie))))
         )
 
-        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase)
+        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase, getProfilesUseCase)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertTrue(state is HomeUiState.Public)
         val publicState = state as HomeUiState.Public
-        assertEquals(1, publicState.catalogHome.newReleases.size)
-        assertEquals("m1", publicState.catalogHome.newReleases[0].id)
+        val section = publicState.catalogHome.sections.single() as HomeSection.Other
+        assertEquals("m1", section.items.single().id)
     }
 
     @Test
@@ -75,6 +78,9 @@ class HomeViewModelTest {
             movieId = "m2", playableId = "p1", sourceItemId = "s1",
             positionSeconds = 50, durationSeconds = 100, updatedAt = ""
         )
+        // Lỗi khi lấy danh mục không được làm mất trang chủ theo hồ sơ.
+        coEvery { getPublicHomeUseCase() } returns Result.Error(code = "HTTP_500", message = "x")
+        coEvery { getProfilesUseCase() } returns Result.Error(code = "HTTP_500", message = "x")
         coEvery { getPersonalizedHomeUseCase("profile-123") } returns Result.Success(
             PersonalizedHome(
                 profileId = "profile-123",
@@ -82,7 +88,7 @@ class HomeViewModelTest {
             )
         )
 
-        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase)
+        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase, getProfilesUseCase)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -94,6 +100,50 @@ class HomeViewModelTest {
         assertEquals("m2", section.items[0].movieId)
     }
 
+    private fun movie(id: String, kids: Boolean) = Movie(
+        id = id, title = id, type = "movie", contentKind = "film", status = "published", accessTier = "free",
+        isKidsSafe = kids, averageRating = 8.0, version = "1", createdAt = "", updatedAt = ""
+    )
+
+    /** Trả về các mục dạng "loại: phim,phim" hiển thị cho hồ sơ. */
+    private fun sectionsFor(profiles: Result<List<Profile>>): List<String> {
+        profileIdFlow.value = "p1"
+        coEvery { getProfilesUseCase() } returns profiles
+        coEvery { getPersonalizedHomeUseCase("p1") } returns Result.Success(
+            PersonalizedHome("p1", listOf(HomeSection.CatalogNewReleases(listOf(movie("new", true)))))
+        )
+        coEvery { getPublicHomeUseCase() } returns Result.Success(
+            CatalogHome(
+                listOf(
+                    HomeSection.Other("new_releases", listOf(movie("new", true))),
+                    HomeSection.Other("genre:hai", listOf(movie("adult", false), movie("safe", true)))
+                )
+            )
+        )
+        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase, getProfilesUseCase)
+        testDispatcher.scheduler.advanceUntilIdle()
+        return (viewModel.uiState.value as HomeUiState.Personalized).personalizedHome.sections.map {
+            when (it) {
+                is HomeSection.CatalogNewReleases -> "personal: " + it.items.joinToString { m -> m.id }
+                is HomeSection.Other -> it.type + ": " + it.items.joinToString { m -> m.id }
+                else -> "?"
+            }
+        }
+    }
+
+    private fun profile(isKids: Boolean) = Result.Success(listOf(Profile("p1", "A", null, isKids, "", "")))
+
+    @Test
+    fun `personalized home appends public categories without repeating new releases`() = runTest {
+        assertEquals(listOf("personal: new", "genre:hai: adult, safe"), sectionsFor(profile(isKids = false)))
+    }
+
+    @Test
+    fun `kids or unknown profile only gets kids safe movies`() = runTest {
+        assertEquals(listOf("personal: new", "genre:hai: safe"), sectionsFor(profile(isKids = true)))
+        assertEquals(listOf("personal: new", "genre:hai: safe"), sectionsFor(Result.Error(code = "X", message = "x")))
+    }
+
     @Test
     fun `handles error gracefully`() = runTest {
         coEvery { getPublicHomeUseCase() } returns Result.Error(
@@ -102,7 +152,7 @@ class HomeViewModelTest {
             requestId = "req-500"
         )
 
-        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase)
+        viewModel = HomeViewModel(currentProfileStore, getPublicHomeUseCase, getPersonalizedHomeUseCase, getProfilesUseCase)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val state = viewModel.uiState.value

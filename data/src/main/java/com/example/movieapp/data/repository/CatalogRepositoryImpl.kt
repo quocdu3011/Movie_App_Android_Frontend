@@ -20,7 +20,7 @@ class CatalogRepositoryImpl @Inject constructor(
         return safeApiCall(
             json = json,
             apiCall = { catalogApi.getCatalogHome(pageSize) },
-            transform = { dto -> dto.toDomain() }
+            transform = { dto -> dto.toDomain(json) }
         )
     }
 

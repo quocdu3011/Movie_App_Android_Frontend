@@ -90,21 +90,9 @@ data class MovieDetailDto(
 )
 
 @Serializable
-data class CatalogHomeSectionDto(
-    val type: String,
-    val items: List<MovieDto> = emptyList()
-)
-
-@Serializable
-data class CatalogHomeDto(
-    val newReleases: CatalogHomeSectionDto? = null,
-    val topRated: CatalogHomeSectionDto? = null,
-    val trending: CatalogHomeSectionDto? = null
-)
-
-@Serializable
 data class HomeSectionDto(
     val type: String,
+    val name: String? = null,
     val reason: String? = null,
     val items: List<JsonElement> = emptyList()
 )

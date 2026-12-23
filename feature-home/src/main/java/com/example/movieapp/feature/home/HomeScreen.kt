@@ -53,11 +53,9 @@ import com.example.movieapp.core.ui.theme.DarkBackground
 import com.example.movieapp.core.ui.theme.DarkSurface
 import com.example.movieapp.core.ui.theme.PrimaryCoral
 import com.example.movieapp.core.ui.theme.SecondaryGold
-import com.example.movieapp.domain.model.CatalogHome
 import com.example.movieapp.domain.model.HistoryItem
 import com.example.movieapp.domain.model.HomeSection
 import com.example.movieapp.domain.model.Movie
-import com.example.movieapp.domain.model.PersonalizedHome
 
 @Composable
 fun HomeScreen(
@@ -86,42 +84,20 @@ fun HomeScreen(
                 )
             }
             is HomeUiState.Public -> {
-                PublicHomeContent(
-                    catalogHome = state.catalogHome,
-                    onMovieClick = onMovieClick
+                HomeContent(
+                    sections = state.catalogHome.sections,
+                    onMovieClick = onMovieClick,
+                    onContinueWatchingClick = onContinueWatchingClick
                 )
             }
             is HomeUiState.Personalized -> {
-                PersonalizedHomeContent(
-                    personalizedHome = state.personalizedHome,
+                HomeContent(
+                    sections = state.personalizedHome.sections,
                     onMovieClick = onMovieClick,
                     onContinueWatchingClick = onContinueWatchingClick
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PublicHomeContent(
-    catalogHome: CatalogHome,
-    onMovieClick: (movieId: String) -> Unit
-) {
-    val heroMovie = catalogHome.trending.firstOrNull() ?: catalogHome.newReleases.firstOrNull()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp)
-    ) {
-        if (heroMovie != null) {
-            item {
-                HeroBanner(movie = heroMovie, onClick = { onMovieClick(heroMovie.id) })
-            }
-        }
-
-        item { HomeMovieRow("Mới phát hành", catalogHome.newReleases, onMovieClick) }
-        item { HomeMovieRow("Đánh giá cao", catalogHome.topRated, onMovieClick) }
-        item { HomeMovieRow("Xu hướng", catalogHome.trending, onMovieClick) }
     }
 }
 
@@ -146,13 +122,13 @@ private fun sectionTitle(type: String): String = when (type) {
 }
 
 @Composable
-private fun PersonalizedHomeContent(
-    personalizedHome: PersonalizedHome,
+private fun HomeContent(
+    sections: List<HomeSection>,
     onMovieClick: (movieId: String) -> Unit,
     onContinueWatchingClick: (movieId: String, playableId: String, sourceItemId: String) -> Unit
 ) {
-    val heroMovie = remember(personalizedHome) {
-        personalizedHome.sections.firstNotNullOfOrNull {
+    val heroMovie = remember(sections) {
+        sections.firstNotNullOfOrNull {
             when (it) {
                 is HomeSection.CatalogNewReleases -> it.items.firstOrNull()
                 is HomeSection.FallbackNewReleases -> it.items.firstOrNull()
@@ -172,7 +148,7 @@ private fun PersonalizedHomeContent(
             }
         }
 
-        items(personalizedHome.sections) { section ->
+        items(sections) { section ->
             when (section) {
                 is HomeSection.ContinueWatching -> {
                     if (section.items.isNotEmpty()) {
@@ -184,7 +160,7 @@ private fun PersonalizedHomeContent(
                 }
                 is HomeSection.CatalogNewReleases -> HomeMovieRow("Mới phát hành", section.items, onMovieClick)
                 is HomeSection.FallbackNewReleases -> HomeMovieRow("Có thể bạn thích", section.items, onMovieClick)
-                is HomeSection.Other -> HomeMovieRow(sectionTitle(section.type), section.items, onMovieClick)
+                is HomeSection.Other -> HomeMovieRow(section.name ?: sectionTitle(section.type), section.items, onMovieClick)
             }
         }
     }
